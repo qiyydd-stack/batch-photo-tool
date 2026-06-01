@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PIL import Image
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -34,6 +37,50 @@ from .file_utils import discover_images, merge_unique_images
 from .image_processor import process_image
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
+from .preview import load_preview
+
+
+class BatchWorker(QObject):
+    """Run batch processing away from the GUI thread."""
+
+    progress = Signal(int, int)
+    log = Signal(str)
+    finished = Signal(int, int, bool, str)
+
+    def __init__(self, paths: list[Path], options: ProcessingOptions) -> None:
+        super().__init__()
+        self.paths = paths
+        self.options = options
+        self._stop_requested = False
+
+    @Slot()
+    def run(self) -> None:
+        success_count = 0
+        failed_count = 0
+        stopped = False
+        for offset, path in enumerate(self.paths):
+            if self._stop_requested:
+                stopped = True
+                self.log.emit("用户停止了批处理。")
+                break
+            sequence = self.options.rename_start + offset
+            try:
+                result = process_image(path, self.options, sequence)
+            except Exception as exc:
+                failed_count += 1
+                self.log.emit(f"失败: {path.name} - {exc}")
+            else:
+                if result.success and result.output_path:
+                    success_count += 1
+                    self.log.emit(f"完成: {path.name} -> {result.output_path.name}")
+                else:
+                    failed_count += 1
+                    self.log.emit(f"失败: {path.name} - {result.error}")
+            self.progress.emit(offset + 1, len(self.paths))
+        self.finished.emit(success_count, failed_count, stopped, str(self.options.output_dir))
+
+    def request_stop(self) -> None:
+        self._stop_requested = True
 
 
 class MainWindow(QMainWindow):
@@ -45,6 +92,8 @@ class MainWindow(QMainWindow):
         self.resize(1180, 760)
         self.input_files: list[Path] = []
         self.stop_requested = False
+        self.worker_thread: QThread | None = None
+        self.worker: BatchWorker | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -167,8 +216,15 @@ class MainWindow(QMainWindow):
         self.count_label = QLabel("未导入图片")
         self.file_list = QListWidget()
         self.file_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.file_list.itemSelectionChanged.connect(self.update_preview)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.preview_image = QLabel("选择一张图片进行预览")
+        self.preview_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_image.setMinimumHeight(260)
+        self.preview_image.setStyleSheet("QLabel { border: 1px solid #b8b8b8; background: #f4f4f4; }")
+        self.preview_meta = QLabel("未选择图片")
+        self.preview_meta.setWordWrap(True)
         buttons = QWidget()
         button_layout = QHBoxLayout(buttons)
         button_layout.setContentsMargins(0, 0, 0, 0)
@@ -182,6 +238,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.count_label)
         layout.addWidget(buttons)
         layout.addWidget(self.file_list, 3)
+        layout.addWidget(QLabel("图片预览"))
+        layout.addWidget(self.preview_image, 2)
+        layout.addWidget(self.preview_meta)
         layout.addWidget(QLabel("处理日志"))
         layout.addWidget(self.log, 2)
         return panel
@@ -191,14 +250,15 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(panel)
         self.progress = QProgressBar()
         self.status_label = QLabel("就绪")
-        start_button = QPushButton("开始批处理")
-        stop_button = QPushButton("停止")
-        start_button.clicked.connect(self.start_processing)
-        stop_button.clicked.connect(self.request_stop)
+        self.start_button = QPushButton("开始批处理")
+        self.stop_button = QPushButton("停止")
+        self.stop_button.setEnabled(False)
+        self.start_button.clicked.connect(self.start_processing)
+        self.stop_button.clicked.connect(self.request_stop)
         layout.addWidget(self.progress, 1)
         layout.addWidget(self.status_label)
-        layout.addWidget(start_button)
-        layout.addWidget(stop_button)
+        layout.addWidget(self.start_button)
+        layout.addWidget(self.stop_button)
         return panel
 
     def choose_input_folder(self) -> None:
@@ -235,7 +295,31 @@ class MainWindow(QMainWindow):
         if path:
             self.watermark_image.setText(path)
 
+    def update_preview(self) -> None:
+        selected = self.file_list.selectedItems()
+        if not selected:
+            self.preview_image.setText("选择一张图片进行预览")
+            self.preview_image.setPixmap(QPixmap())
+            self.preview_meta.setText("未选择图片")
+            return
+
+        path = Path(selected[0].data(Qt.ItemDataRole.UserRole))
+        preview = load_preview(path)
+        if preview.error or preview.thumbnail is None:
+            self.preview_image.setText("无法预览")
+            self.preview_image.setPixmap(QPixmap())
+            self.preview_meta.setText(f"{path.name}\n{preview.error}")
+            return
+
+        self.preview_image.setText("")
+        self.preview_image.setPixmap(_pil_to_pixmap(preview.thumbnail))
+        self.preview_meta.setText(
+            f"{path.name}\n格式: {preview.format or '未知'}    尺寸: {preview.width} x {preview.height}"
+        )
+
     def request_stop(self) -> None:
+        if self.worker is not None:
+            self.worker.request_stop()
         self.stop_requested = True
         self.status_label.setText("正在停止...")
 
@@ -266,31 +350,36 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, len(self.input_files))
         self.progress.setValue(0)
         self.log.clear()
-        success_count = 0
-        failed_count = 0
-        for offset, path in enumerate(self.input_files):
-            if self.stop_requested:
-                self._append_log("用户停止了批处理。")
-                break
-            sequence = options.rename_start + offset
-            try:
-                result = process_image(path, options, sequence)
-            except Exception as exc:
-                failed_count += 1
-                self._append_log(f"失败: {path.name} - {exc}")
-            else:
-                if result.success and result.output_path:
-                    success_count += 1
-                    self._append_log(f"完成: {path.name} -> {result.output_path.name}")
-                else:
-                    failed_count += 1
-                    self._append_log(f"失败: {path.name} - {result.error}")
-            self.progress.setValue(offset + 1)
-            self.status_label.setText(f"完成 {offset + 1}/{len(self.input_files)}")
-            QApplication.processEvents()
+        self.start_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.status_label.setText("正在处理...")
 
-        QMessageBox.information(self, "处理完成", f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{options.output_dir}")
+        self.worker_thread = QThread(self)
+        self.worker = BatchWorker(list(self.input_files), options)
+        self.worker.moveToThread(self.worker_thread)
+        self.worker_thread.started.connect(self.worker.run)
+        self.worker.progress.connect(self._on_worker_progress)
+        self.worker.log.connect(self._append_log)
+        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.finished.connect(self.worker_thread.quit)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker_thread.finished.connect(self.worker_thread.deleteLater)
+        self.worker_thread.start()
+
+    @Slot(int, int)
+    def _on_worker_progress(self, current: int, total: int) -> None:
+        self.progress.setValue(current)
+        self.status_label.setText(f"完成 {current}/{total}")
+
+    @Slot(int, int, bool, str)
+    def _on_worker_finished(self, success_count: int, failed_count: int, stopped: bool, output_dir: str) -> None:
+        self.start_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.worker = None
+        self.worker_thread = None
         self.status_label.setText("就绪")
+        title = "处理已停止" if stopped else "处理完成"
+        QMessageBox.information(self, title, f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}")
 
     def _collect_options(self) -> ProcessingOptions:
         output_text = self.output_edit.text().strip()
@@ -360,3 +449,11 @@ def _int_spin(minimum: int, maximum: int, value: int) -> QSpinBox:
     spin.setRange(minimum, maximum)
     spin.setValue(value)
     return spin
+
+
+def _pil_to_pixmap(image: Image.Image) -> QPixmap:
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    pixmap = QPixmap()
+    pixmap.loadFromData(buffer.getvalue(), "PNG")
+    return pixmap

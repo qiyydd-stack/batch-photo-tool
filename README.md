@@ -10,6 +10,8 @@
 - 内置自然增强、暖色人像、冷调城市、高对比风光、柔和日系、黑白纪实预设。
 - 支持文字水印和图片水印。
 - 支持批量重命名、JPEG/PNG/WebP 格式转换、JPEG/WebP 质量压缩。
+- 选中待处理图片后显示原图缩略图、格式和尺寸。
+- 批处理在后台线程运行，界面不会被整批任务卡住，支持停止后续任务。
 - GUI 内置参数校验、错误弹窗、进度条和逐文件处理日志。
 
 ## 安装
@@ -23,21 +25,26 @@ pip install -r requirements.txt
 ## 运行
 
 ```powershell
-python main.py
+.\.venv\Scripts\python.exe main.py
 ```
+
+也可以直接双击 `启动图片处理工具.bat`。
 
 ## 基本使用
 
 1. 点击“选择输入文件夹”批量加入一个文件夹内的图片，或点击“添加图片文件”手动多选部分图片。
 2. 在右侧待处理列表中选择不需要的图片，点击“删除选中”；需要重来时点击“清空列表”。
-3. 选择输出文件夹、调色预设、输出格式、质量、重命名和水印参数。
-4. 点击“开始批处理”，工具只会处理当前待处理列表中保留的图片。
+3. 单击列表中的图片查看缩略图、格式和尺寸。
+4. 选择输出文件夹、调色预设、输出格式、质量、重命名和水印参数。
+5. 点击“开始批处理”，工具只会处理当前待处理列表中保留的图片。
+6. 批处理过程中可以点击“停止”，工具会在当前图片处理完成后停止后续任务。
 
 ## 测试
 
 ```powershell
-python -m pytest -v
-python -m py_compile main.py batch_photo_tool/*.py
+.\.venv\Scripts\python.exe -m pytest -v
+$files = @('main.py') + (Get-ChildItem batch_photo_tool -Filter *.py | ForEach-Object { $_.FullName })
+.\.venv\Scripts\python.exe -m py_compile @files
 ```
 
 ## 开源借鉴说明
