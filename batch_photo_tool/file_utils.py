@@ -17,6 +17,23 @@ def discover_images(folder: Path) -> list[Path]:
     )
 
 
+def merge_unique_images(existing: list[Path], candidates: list[Path]) -> list[Path]:
+    """Append supported image candidates while preserving order and removing duplicates."""
+
+    merged = [path.resolve() for path in existing if path.suffix.lower() in SUPPORTED_INPUT_EXTENSIONS]
+    seen = {_dedupe_key(path) for path in merged}
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved.suffix.lower() not in SUPPORTED_INPUT_EXTENSIONS:
+            continue
+        key = _dedupe_key(resolved)
+        if key in seen:
+            continue
+        merged.append(resolved)
+        seen.add(key)
+    return merged
+
+
 def safe_filename(value: str, fallback: str = "photo") -> str:
     """Return a Windows-safe filename stem."""
 
@@ -45,3 +62,6 @@ def build_output_path(
         collision += 1
     return candidate
 
+
+def _dedupe_key(path: Path) -> str:
+    return str(path).casefold()

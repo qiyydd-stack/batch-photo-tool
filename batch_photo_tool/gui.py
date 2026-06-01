@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .file_utils import discover_images
+from .file_utils import discover_images, merge_unique_images
 from .image_processor import process_image
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
@@ -65,15 +66,18 @@ class MainWindow(QMainWindow):
         self.input_edit = QLineEdit()
         self.output_edit = QLineEdit()
         input_button = QPushButton("选择输入文件夹")
+        add_files_button = QPushButton("添加图片文件")
         output_button = QPushButton("选择输出文件夹")
         input_button.clicked.connect(self.choose_input_folder)
+        add_files_button.clicked.connect(self.choose_image_files)
         output_button.clicked.connect(self.choose_output_folder)
         grid.addWidget(QLabel("输入"), 0, 0)
         grid.addWidget(self.input_edit, 0, 1)
         grid.addWidget(input_button, 0, 2)
+        grid.addWidget(add_files_button, 0, 3)
         grid.addWidget(QLabel("输出"), 1, 0)
         grid.addWidget(self.output_edit, 1, 1)
-        grid.addWidget(output_button, 1, 2)
+        grid.addWidget(output_button, 1, 2, 1, 2)
         return panel
 
     def _build_controls(self) -> QWidget:
@@ -162,9 +166,21 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         self.count_label = QLabel("未导入图片")
         self.file_list = QListWidget()
+        self.file_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        buttons = QWidget()
+        button_layout = QHBoxLayout(buttons)
+        button_layout.setContentsMargins(0, 0, 0, 0)
+        remove_button = QPushButton("删除选中")
+        clear_button = QPushButton("清空列表")
+        remove_button.clicked.connect(self.remove_selected_files)
+        clear_button.clicked.connect(self.clear_file_queue)
+        button_layout.addWidget(remove_button)
+        button_layout.addWidget(clear_button)
+        button_layout.addStretch(1)
         layout.addWidget(self.count_label)
+        layout.addWidget(buttons)
         layout.addWidget(self.file_list, 3)
         layout.addWidget(QLabel("处理日志"))
         layout.addWidget(self.log, 2)
@@ -190,13 +206,24 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         self.input_edit.setText(folder)
-        self.input_files = discover_images(Path(folder))
-        self.file_list.clear()
-        for path in self.input_files:
-            self.file_list.addItem(str(path))
-        self.count_label.setText(f"已导入 {len(self.input_files)} 张图片")
+        self._set_file_queue(merge_unique_images(self.input_files, discover_images(Path(folder))))
         if not self.output_edit.text().strip():
             self.output_edit.setText(str(Path(folder) / "processed"))
+
+    def choose_image_files(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "添加图片文件",
+            "",
+            "Images (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)",
+        )
+        if not paths:
+            return
+        self._set_file_queue(merge_unique_images(self.input_files, [Path(path) for path in paths]))
+        if not self.input_edit.text().strip() and paths:
+            self.input_edit.setText(str(Path(paths[0]).parent))
+        if not self.output_edit.text().strip() and paths:
+            self.output_edit.setText(str(Path(paths[0]).parent / "processed"))
 
     def choose_output_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "选择输出文件夹")
@@ -211,6 +238,19 @@ class MainWindow(QMainWindow):
     def request_stop(self) -> None:
         self.stop_requested = True
         self.status_label.setText("正在停止...")
+
+    def remove_selected_files(self) -> None:
+        selected_paths = {
+            Path(item.data(Qt.ItemDataRole.UserRole)).resolve()
+            for item in self.file_list.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole)
+        }
+        if not selected_paths:
+            return
+        self._set_file_queue([path for path in self.input_files if path.resolve() not in selected_paths])
+
+    def clear_file_queue(self) -> None:
+        self._set_file_queue([])
 
     def start_processing(self) -> None:
         try:
@@ -296,6 +336,15 @@ class MainWindow(QMainWindow):
     def _append_log(self, message: str) -> None:
         self.log.appendPlainText(message)
 
+    def _set_file_queue(self, paths: list[Path]) -> None:
+        self.input_files = paths
+        self.file_list.clear()
+        for path in self.input_files:
+            item = QListWidgetItem(str(path))
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            self.file_list.addItem(item)
+        self.count_label.setText(f"待处理 {len(self.input_files)} 张图片" if self.input_files else "未导入图片")
+
 
 def _double_spin(minimum: float, maximum: float, step: float, value: float) -> QDoubleSpinBox:
     spin = QDoubleSpinBox()
@@ -311,4 +360,3 @@ def _int_spin(minimum: int, maximum: int, value: int) -> QSpinBox:
     spin.setRange(minimum, maximum)
     spin.setValue(value)
     return spin
-

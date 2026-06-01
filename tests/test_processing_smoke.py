@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from batch_photo_tool.file_utils import build_output_path
+from batch_photo_tool.file_utils import build_output_path, merge_unique_images
 from batch_photo_tool.image_processor import process_batch, process_image
 from batch_photo_tool.models import ProcessingOptions, WatermarkOptions
 from batch_photo_tool.presets import get_preset, list_presets
@@ -29,6 +29,19 @@ def test_output_path_uses_prefix_sequence_and_format(tmp_path):
     )
 
     assert output.name == "photo_001_1.jpg"
+
+
+def test_merge_unique_images_keeps_order_and_deduplicates_supported_files(tmp_path):
+    first = tmp_path / "first.jpg"
+    second = tmp_path / "second.png"
+    duplicate = tmp_path / "FIRST.jpg"
+    ignored = tmp_path / "notes.txt"
+    for path in [first, second, duplicate, ignored]:
+        path.write_text("x")
+
+    merged = merge_unique_images([first], [second, duplicate, ignored, first])
+
+    assert merged == [first.resolve(), second.resolve()]
 
 
 def test_process_image_saves_generated_image_as_jpeg(tmp_path):
