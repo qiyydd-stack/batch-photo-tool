@@ -1,0 +1,84 @@
+from pathlib import Path
+
+from PIL import Image
+
+from batch_photo_tool.file_utils import build_output_path
+from batch_photo_tool.image_processor import process_batch, process_image
+from batch_photo_tool.models import ProcessingOptions, WatermarkOptions
+from batch_photo_tool.presets import get_preset, list_presets
+
+
+def test_builtin_presets_include_natural_enhance():
+    names = [preset.name for preset in list_presets()]
+
+    assert "自然增强" in names
+    assert get_preset("自然增强").exposure == 0.08
+
+
+def test_output_path_uses_prefix_sequence_and_format(tmp_path):
+    existing = tmp_path / "photo_001.jpg"
+    existing.write_bytes(b"existing")
+
+    output = build_output_path(
+        output_dir=tmp_path,
+        source_path=Path("input.png"),
+        output_format="JPEG",
+        prefix="photo",
+        sequence=1,
+        digits=3,
+    )
+
+    assert output.name == "photo_001_1.jpg"
+
+
+def test_process_image_saves_generated_image_as_jpeg(tmp_path):
+    source = tmp_path / "source.png"
+    target_dir = tmp_path / "out"
+    Image.new("RGB", (80, 60), (120, 100, 80)).save(source)
+
+    options = ProcessingOptions(
+        output_dir=target_dir,
+        output_format="JPEG",
+        quality=82,
+        preset_name="暖色人像",
+        exposure=0.05,
+        contrast=1.1,
+        saturation=1.2,
+        max_edge=40,
+        rename_prefix="edited",
+    )
+
+    result = process_image(source, options, sequence=7)
+
+    assert result.success is True
+    assert result.output_path is not None
+    assert result.output_path.exists()
+    assert result.output_path.suffix == ".jpg"
+    with Image.open(result.output_path) as saved:
+        assert max(saved.size) == 40
+
+
+def test_process_batch_reports_missing_file_as_failure(tmp_path):
+    options = ProcessingOptions(output_dir=tmp_path / "out")
+
+    results = process_batch([tmp_path / "missing.jpg"], options)
+
+    assert len(results) == 1
+    assert results[0].success is False
+    assert "missing.jpg" in results[0].source_path.name
+    assert results[0].error
+
+
+def test_text_watermark_processing_creates_output(tmp_path):
+    source = tmp_path / "source.jpg"
+    Image.new("RGB", (120, 80), (30, 80, 120)).save(source)
+    options = ProcessingOptions(
+        output_dir=tmp_path / "out",
+        watermark=WatermarkOptions(enabled=True, text="Studio", opacity=0.6),
+    )
+
+    result = process_image(source, options, sequence=1)
+
+    assert result.success is True
+    assert result.output_path is not None
+    assert result.output_path.exists()
