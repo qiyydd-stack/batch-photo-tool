@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from batch_photo_tool.file_utils import build_output_path, merge_unique_images
+from batch_photo_tool.file_utils import build_output_path, expand_input_paths, merge_unique_images
 from batch_photo_tool.image_processor import process_batch, process_image, render_processed_preview
 from batch_photo_tool.models import ProcessingOptions, WatermarkOptions
 from batch_photo_tool.presets import get_preset, list_presets
@@ -50,6 +50,23 @@ def test_merge_unique_images_keeps_order_and_deduplicates_supported_files(tmp_pa
     merged = merge_unique_images([first], [second, duplicate, ignored, first])
 
     assert merged == [first.resolve(), second.resolve()]
+
+
+def test_expand_input_paths_accepts_files_and_folders_with_ignored_count(tmp_path):
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    direct = tmp_path / "direct.jpg"
+    nested = folder / "nested.png"
+    ignored_file = tmp_path / "notes.txt"
+    ignored_nested = folder / "notes.doc"
+    for path in [direct, nested, ignored_file, ignored_nested]:
+        path.write_text("x")
+    missing = tmp_path / "missing.jpg"
+
+    images, ignored_count = expand_input_paths([direct, folder, ignored_file, missing])
+
+    assert images == [direct.resolve(), nested.resolve()]
+    assert ignored_count == 3
 
 
 def test_process_image_saves_generated_image_as_jpeg(tmp_path):

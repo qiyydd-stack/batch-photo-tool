@@ -6,8 +6,8 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QObject, QSize, QThread, Qt, Signal, Slot
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .file_utils import discover_images, merge_unique_images
+from .file_utils import expand_input_paths, merge_unique_images
 from .image_processor import process_image, render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
@@ -83,6 +83,36 @@ class BatchWorker(QObject):
 
     def request_stop(self) -> None:
         self._stop_requested = True
+
+
+class DroppableListWidget(QListWidget):
+    """Queue list that accepts dragged image files and folders."""
+
+    pathsDropped = Signal(list)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths:
+            self.pathsDropped.emit(paths)
+            event.acceptProposedAction()
+            return
+        super().dropEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -229,8 +259,11 @@ class MainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.count_label = QLabel("未导入图片")
-        self.file_list = QListWidget()
+        self.file_list = DroppableListWidget()
         self.file_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.file_list.setIconSize(QSize(72, 72))
+        self.file_list.setSpacing(4)
+        self.file_list.pathsDropped.connect(self._add_input_paths)
         self.file_list.itemSelectionChanged.connect(self.update_preview)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -292,7 +325,7 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         self.input_edit.setText(folder)
-        self._set_file_queue(merge_unique_images(self.input_files, discover_images(Path(folder))))
+        self._add_input_paths([Path(folder)])
         if not self.output_edit.text().strip():
             self.output_edit.setText(str(Path(folder) / "processed"))
 
@@ -305,7 +338,7 @@ class MainWindow(QMainWindow):
         )
         if not paths:
             return
-        self._set_file_queue(merge_unique_images(self.input_files, [Path(path) for path in paths]))
+        self._add_input_paths([Path(path) for path in paths])
         if not self.input_edit.text().strip() and paths:
             self.input_edit.setText(str(Path(paths[0]).parent))
         if not self.output_edit.text().strip() and paths:
@@ -440,6 +473,16 @@ class MainWindow(QMainWindow):
 
     def clear_file_queue(self) -> None:
         self._set_file_queue([])
+
+    def _add_input_paths(self, paths: list[Path]) -> None:
+        images, ignored_count = expand_input_paths(paths)
+        before_count = len(self.input_files)
+        self._set_file_queue(merge_unique_images(self.input_files, images))
+        added_count = len(self.input_files) - before_count
+        if added_count:
+            self._append_log(f"已加入 {added_count} 张图片。")
+        if ignored_count:
+            self._append_log(f"已忽略 {ignored_count} 个非图片或不可用项目。")
 
     def start_processing(self) -> None:
         try:
@@ -580,8 +623,13 @@ class MainWindow(QMainWindow):
         self.input_files = paths
         self.file_list.clear()
         for path in self.input_files:
-            item = QListWidgetItem(str(path))
+            item = QListWidgetItem(path.name)
+            item.setToolTip(str(path))
             item.setData(Qt.ItemDataRole.UserRole, str(path))
+            item.setSizeHint(QSize(260, 82))
+            icon = _thumbnail_icon(path)
+            if icon is not None:
+                item.setIcon(icon)
             self.file_list.addItem(item)
         self.count_label.setText(f"待处理 {len(self.input_files)} 张图片" if self.input_files else "未导入图片")
 
@@ -606,6 +654,13 @@ def _set_combo_text(combo: QComboBox, value: str) -> None:
     index = combo.findText(value)
     if index >= 0:
         combo.setCurrentIndex(index)
+
+
+def _thumbnail_icon(path: Path) -> QIcon | None:
+    preview = load_preview(path, max_size=(72, 72))
+    if preview.thumbnail is None:
+        return None
+    return QIcon(_pil_to_pixmap(preview.thumbnail))
 
 
 def _pil_to_pixmap(image: Image.Image) -> QPixmap:

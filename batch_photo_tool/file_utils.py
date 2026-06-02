@@ -17,6 +17,23 @@ def discover_images(folder: Path) -> list[Path]:
     )
 
 
+def expand_input_paths(paths: list[Path]) -> tuple[list[Path], int]:
+    """Expand mixed file/folder inputs into supported image paths plus ignored count."""
+
+    images: list[Path] = []
+    ignored_count = 0
+    for path in paths:
+        if path.is_dir():
+            folder_images = discover_images(path)
+            ignored_count += _count_ignored_files(path)
+            images.extend(folder_images)
+        elif path.is_file() and path.suffix.lower() in SUPPORTED_INPUT_EXTENSIONS:
+            images.append(path.resolve())
+        else:
+            ignored_count += 1
+    return images, ignored_count
+
+
 def merge_unique_images(existing: list[Path], candidates: list[Path]) -> list[Path]:
     """Append supported image candidates while preserving order and removing duplicates."""
 
@@ -65,3 +82,11 @@ def build_output_path(
 
 def _dedupe_key(path: Path) -> str:
     return str(path).casefold()
+
+
+def _count_ignored_files(folder: Path) -> int:
+    return sum(
+        1
+        for path in folder.rglob("*")
+        if path.is_file() and path.suffix.lower() not in SUPPORTED_INPUT_EXTENSIONS
+    )
