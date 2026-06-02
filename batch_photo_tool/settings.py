@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from .models import ColorPreset, ProcessingOptions, WatermarkOptions
 
 
-DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "user_settings.json"
+SETTINGS_FILENAME = "user_settings.json"
 
 
 @dataclass
@@ -25,9 +26,18 @@ class AppSettings:
             self.custom_presets = {}
 
 
-def load_settings(path: Path = DEFAULT_SETTINGS_PATH) -> AppSettings:
+def default_settings_path() -> Path:
+    """Return a writable settings path for source and frozen builds."""
+
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / SETTINGS_FILENAME
+    return Path(__file__).resolve().parents[1] / SETTINGS_FILENAME
+
+
+def load_settings(path: Path | None = None) -> AppSettings:
     """Load settings from JSON, returning empty settings on missing/corrupt files."""
 
+    path = path or default_settings_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -42,9 +52,10 @@ def load_settings(path: Path = DEFAULT_SETTINGS_PATH) -> AppSettings:
     )
 
 
-def save_settings(path: Path = DEFAULT_SETTINGS_PATH, settings: AppSettings | None = None) -> None:
+def save_settings(path: Path | None = None, settings: AppSettings | None = None) -> None:
     """Save settings to JSON."""
 
+    path = path or default_settings_path()
     settings = settings or AppSettings()
     payload = {
         "options": _options_to_dict(settings.options) if settings.options else None,

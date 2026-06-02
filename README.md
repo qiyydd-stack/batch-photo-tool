@@ -59,6 +59,22 @@ $files = @('main.py') + (Get-ChildItem batch_photo_tool -Filter *.py | ForEach-O
 .\.venv\Scripts\python.exe -m py_compile @files
 ```
 
+## 打包 exe
+
+双击 `build_exe.bat`，或在 PowerShell 中运行：
+
+```powershell
+.\build_exe.bat
+```
+
+打包成功后，exe 位于：
+
+```text
+packaged_dist\BatchPhotoTool\BatchPhotoTool.exe
+```
+
+这是 onedir 结构，`BatchPhotoTool.exe` 需要和同目录下的 `_internal` 文件夹放在一起使用。
+
 ## 开源借鉴说明
 
 本项目优先使用 Pillow、OpenCV 和 PySide6 的公开 API 实现功能。可以参考开源图片批处理项目的交互和流水线设计，但复制代码时必须确认许可证允许，并在仓库中保留来源与许可证说明。

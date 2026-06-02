@@ -5,6 +5,8 @@ __pycache__/
 venv/
 dist/
 build/
+packaged_dist/
+packaged_build/
 *.egg-info/
 processed/
 user_settings.json
