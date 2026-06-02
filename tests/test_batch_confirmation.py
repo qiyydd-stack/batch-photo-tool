@@ -1,0 +1,63 @@
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+import batch_photo_tool.gui as gui_module  # noqa: E402
+from batch_photo_tool.gui import MainWindow  # noqa: E402
+
+
+def get_app():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+    return app
+
+
+def test_batch_confirmation_message_summarizes_key_options(tmp_path):
+    get_app()
+    window = MainWindow()
+    output_dir = tmp_path / "out"
+    window.output_edit.setText(str(output_dir))
+    window.format_combo.setCurrentText("WEBP")
+    window.quality_spin.setValue(82)
+    window.prefix_edit.setText("studio")
+    window.start_spin.setValue(5)
+    window.digits_spin.setValue(4)
+    window.watermark_check.setChecked(True)
+    window.watermark_text.setText("Brand")
+    options = window._collect_options()
+
+    message = window._build_batch_confirmation_message(options, file_count=12)
+
+    assert "12" in message
+    assert str(output_dir) in message
+    assert "WEBP" in message
+    assert "82" in message
+    assert window.preset_combo.currentText() in message
+    assert "studio" in message
+    assert "5" in message
+    assert "Brand" in message
+
+
+def test_start_processing_stops_when_confirmation_is_cancelled(tmp_path, monkeypatch):
+    get_app()
+    window = MainWindow()
+    window.input_files = [tmp_path / "first.jpg"]
+    window.output_edit.setText(str(tmp_path / "out"))
+    window.progress.setRange(0, 1)
+    window.progress.setValue(0)
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "question",
+        lambda *args, **kwargs: gui_module.QMessageBox.StandardButton.No,
+    )
+
+    window.start_processing()
+
+    assert window.worker is None
+    assert window.start_button.isEnabled()
+    assert not window.stop_button.isEnabled()
+    assert window.progress.value() == 0

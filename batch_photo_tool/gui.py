@@ -570,6 +570,8 @@ class MainWindow(QMainWindow):
         if not self.input_files:
             QMessageBox.warning(self, "没有图片", "请选择包含受支持图片的输入文件夹。")
             return
+        if not self._confirm_batch_start(options, len(self.input_files)):
+            return
 
         self.stop_requested = False
         self.progress.setRange(0, len(self.input_files))
@@ -598,6 +600,43 @@ class MainWindow(QMainWindow):
 
     def _set_processing_status(self, current: int, total: int) -> None:
         self.status_label.setText(f"正在处理 {current}/{total}")
+
+    def _confirm_batch_start(self, options: ProcessingOptions, file_count: int) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "确认开始批处理",
+            self._build_batch_confirmation_message(options, file_count),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _build_batch_confirmation_message(self, options: ProcessingOptions, file_count: int) -> str:
+        return "\n".join(
+            [
+                "即将开始批处理，请确认以下设置：",
+                "",
+                f"图片数量：{file_count}",
+                f"输出目录：{options.output_dir}",
+                f"输出格式：{options.output_format}",
+                f"质量/压缩：{options.quality}",
+                f"调色预设：{options.preset_name}",
+                f"重命名：{options.rename_prefix}_{options.rename_start:0{options.rename_digits}d} 起",
+                f"水印：{self._watermark_summary(options.watermark)}",
+                "",
+                "确认后将开始处理当前列表中的图片。",
+            ]
+        )
+
+    def _watermark_summary(self, watermark: WatermarkOptions) -> str:
+        if not watermark.enabled:
+            return "关闭"
+        parts = []
+        if watermark.text.strip():
+            parts.append(f"文字：{watermark.text.strip()}")
+        if watermark.image_path:
+            parts.append(f"图片：{watermark.image_path.name}")
+        return "，".join(parts) if parts else "已启用"
 
     @Slot(int, int, bool, str, str, str)
     def _on_worker_finished(
