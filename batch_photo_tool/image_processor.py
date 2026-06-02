@@ -29,22 +29,12 @@ def process_batch(paths: list[Path], options: ProcessingOptions) -> list[Process
 def process_image(path: Path, options: ProcessingOptions, sequence: int) -> ProcessingResult:
     """Process one image and save it to the configured output directory."""
 
-    if not path.exists():
-        raise FileNotFoundError(f"Source image not found: {path}")
     options.output_dir.mkdir(parents=True, exist_ok=True)
     output_format = options.output_format.upper()
     if output_format not in SUPPORTED_OUTPUT_FORMATS:
         raise ValueError(f"Unsupported output format: {options.output_format}")
 
-    with Image.open(path) as opened:
-        image = ImageOps.exif_transpose(opened).convert("RGB")
-
-    image = _apply_color_pipeline(image, options)
-    if abs(options.distortion) > 0.001:
-        image = _correct_distortion(image, options.distortion)
-    image = _crop_and_resize(image, options.crop_width, options.crop_height, options.max_edge)
-    image = apply_watermark(image, options.watermark).convert("RGB")
-
+    image = _process_image_in_memory(path, options)
     output_path = build_output_path(
         output_dir=options.output_dir,
         source_path=path,
@@ -56,6 +46,30 @@ def process_image(path: Path, options: ProcessingOptions, sequence: int) -> Proc
     save_kwargs = _save_kwargs(output_format, options.quality)
     image.save(output_path, format=output_format, **save_kwargs)
     return ProcessingResult(source_path=path, success=True, output_path=output_path)
+
+
+def render_processed_preview(
+    path: Path, options: ProcessingOptions, max_size: tuple[int, int] = (420, 320)
+) -> Image.Image:
+    """Render a processed thumbnail in memory without writing output files."""
+
+    image = _process_image_in_memory(path, options)
+    image.thumbnail(max_size, Image.Resampling.LANCZOS)
+    return image.copy()
+
+
+def _process_image_in_memory(path: Path, options: ProcessingOptions) -> Image.Image:
+    if not path.exists():
+        raise FileNotFoundError(f"Source image not found: {path}")
+
+    with Image.open(path) as opened:
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+
+    image = _apply_color_pipeline(image, options)
+    if abs(options.distortion) > 0.001:
+        image = _correct_distortion(image, options.distortion)
+    image = _crop_and_resize(image, options.crop_width, options.crop_height, options.max_edge)
+    return apply_watermark(image, options.watermark).convert("RGB")
 
 
 def _apply_color_pipeline(image: Image.Image, options: ProcessingOptions) -> Image.Image:
@@ -127,4 +141,3 @@ def _save_kwargs(output_format: str, quality: int) -> dict[str, object]:
     if output_format == "PNG":
         return {"optimize": True, "compress_level": 9}
     return {}
-

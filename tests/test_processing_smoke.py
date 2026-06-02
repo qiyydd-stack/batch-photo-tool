@@ -3,7 +3,7 @@ from pathlib import Path
 from PIL import Image
 
 from batch_photo_tool.file_utils import build_output_path, merge_unique_images
-from batch_photo_tool.image_processor import process_batch, process_image
+from batch_photo_tool.image_processor import process_batch, process_image, render_processed_preview
 from batch_photo_tool.models import ProcessingOptions, WatermarkOptions
 from batch_photo_tool.presets import get_preset, list_presets
 
@@ -69,6 +69,26 @@ def test_process_image_saves_generated_image_as_jpeg(tmp_path):
     assert result.output_path.suffix == ".jpg"
     with Image.open(result.output_path) as saved:
         assert max(saved.size) == 40
+
+
+def test_render_processed_preview_returns_thumbnail_without_saving_output(tmp_path):
+    source = tmp_path / "source.jpg"
+    output_dir = tmp_path / "out"
+    Image.new("RGB", (600, 300), (80, 120, 160)).save(source)
+    options = ProcessingOptions(
+        output_dir=output_dir,
+        preset_name="高对比风光",
+        exposure=0.1,
+        saturation=1.15,
+        max_edge=120,
+        watermark=WatermarkOptions(enabled=True, text="Preview"),
+    )
+
+    preview = render_processed_preview(source, options, max_size=(200, 200))
+
+    assert preview.size == (120, 60)
+    assert preview.mode == "RGB"
+    assert not output_dir.exists()
 
 
 def test_process_batch_reports_missing_file_as_failure(tmp_path):

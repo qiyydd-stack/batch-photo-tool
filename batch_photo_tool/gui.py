@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from .file_utils import discover_images, merge_unique_images
-from .image_processor import process_image
+from .image_processor import process_image, render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
 from .preview import load_preview
@@ -241,6 +241,17 @@ class MainWindow(QMainWindow):
         layout.addWidget(QLabel("图片预览"))
         layout.addWidget(self.preview_image, 2)
         layout.addWidget(self.preview_meta)
+        preview_buttons = QWidget()
+        preview_button_layout = QHBoxLayout(preview_buttons)
+        preview_button_layout.setContentsMargins(0, 0, 0, 0)
+        original_preview_button = QPushButton("原图预览")
+        processed_preview_button = QPushButton("刷新效果预览")
+        original_preview_button.clicked.connect(self.update_preview)
+        processed_preview_button.clicked.connect(self.update_processed_preview)
+        preview_button_layout.addWidget(original_preview_button)
+        preview_button_layout.addWidget(processed_preview_button)
+        preview_button_layout.addStretch(1)
+        layout.addWidget(preview_buttons)
         layout.addWidget(QLabel("处理日志"))
         layout.addWidget(self.log, 2)
         return panel
@@ -296,14 +307,13 @@ class MainWindow(QMainWindow):
             self.watermark_image.setText(path)
 
     def update_preview(self) -> None:
-        selected = self.file_list.selectedItems()
-        if not selected:
+        path = self._selected_preview_path()
+        if path is None:
             self.preview_image.setText("选择一张图片进行预览")
             self.preview_image.setPixmap(QPixmap())
             self.preview_meta.setText("未选择图片")
             return
 
-        path = Path(selected[0].data(Qt.ItemDataRole.UserRole))
         preview = load_preview(path)
         if preview.error or preview.thumbnail is None:
             self.preview_image.setText("无法预览")
@@ -316,6 +326,33 @@ class MainWindow(QMainWindow):
         self.preview_meta.setText(
             f"{path.name}\n格式: {preview.format or '未知'}    尺寸: {preview.width} x {preview.height}"
         )
+
+    def update_processed_preview(self) -> None:
+        path = self._selected_preview_path()
+        if path is None:
+            self.preview_image.setText("选择一张图片进行预览")
+            self.preview_image.setPixmap(QPixmap())
+            self.preview_meta.setText("未选择图片")
+            return
+        try:
+            options = self._collect_options()
+            image = render_processed_preview(path, options)
+        except Exception as exc:
+            self.preview_image.setText("无法生成效果预览")
+            self.preview_image.setPixmap(QPixmap())
+            self.preview_meta.setText(f"{path.name}\n{exc}")
+            return
+
+        self.preview_image.setText("")
+        self.preview_image.setPixmap(_pil_to_pixmap(image))
+        self.preview_meta.setText(f"{path.name}\n效果预览    尺寸: {image.width} x {image.height}")
+
+    def _selected_preview_path(self) -> Path | None:
+        selected = self.file_list.selectedItems()
+        if not selected:
+            return None
+        value = selected[0].data(Qt.ItemDataRole.UserRole)
+        return Path(value) if value else None
 
     def request_stop(self) -> None:
         if self.worker is not None:
