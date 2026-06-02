@@ -304,6 +304,7 @@ class MainWindow(QMainWindow):
     def _build_file_and_log_panel(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        layout.setSpacing(8)
         self.count_label = QLabel("未导入图片")
         self.file_list = DroppableListWidget()
         self.file_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
@@ -329,11 +330,12 @@ class MainWindow(QMainWindow):
         button_layout.addWidget(remove_button)
         button_layout.addWidget(clear_button)
         button_layout.addStretch(1)
+        layout.addWidget(self._section_label("待处理队列"))
         layout.addWidget(self.count_label)
         layout.addWidget(buttons)
-        layout.addWidget(self.file_list, 3)
-        layout.addWidget(QLabel("图片预览"))
-        layout.addWidget(self.preview_image, 2)
+        layout.addWidget(self.file_list, 4)
+        layout.addWidget(self._section_label("预览"))
+        layout.addWidget(self.preview_image, 3)
         layout.addWidget(self.preview_meta)
         preview_buttons = QWidget()
         preview_button_layout = QHBoxLayout(preview_buttons)
@@ -346,15 +348,22 @@ class MainWindow(QMainWindow):
         preview_button_layout.addWidget(processed_preview_button)
         preview_button_layout.addStretch(1)
         layout.addWidget(preview_buttons)
-        layout.addWidget(QLabel("处理日志"))
-        layout.addWidget(self.log, 2)
+        layout.addWidget(self._section_label("处理日志"))
+        layout.addWidget(self.log, 1)
         return panel
+
+    def _section_label(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setStyleSheet("QLabel { font-weight: 600; }")
+        return label
 
     def _build_footer(self) -> QWidget:
         panel = QWidget()
         layout = QHBoxLayout(panel)
+        layout.setSpacing(10)
         self.progress = QProgressBar()
         self.status_label = QLabel("就绪")
+        self.status_label.setMinimumWidth(220)
         self.start_button = QPushButton("开始批处理")
         self.stop_button = QPushButton("停止")
         self.open_output_folder_button = QPushButton("打开输出文件夹")
@@ -368,13 +377,24 @@ class MainWindow(QMainWindow):
         self.open_output_folder_button.clicked.connect(self.open_output_folder)
         self.open_latest_output_button.clicked.connect(self.open_latest_output_file)
         self.open_report_button.clicked.connect(self.open_latest_report)
+        self.processing_actions_panel = QWidget()
+        processing_layout = QHBoxLayout(self.processing_actions_panel)
+        processing_layout.setContentsMargins(0, 0, 0, 0)
+        processing_layout.setSpacing(6)
+        processing_layout.addWidget(self.start_button)
+        processing_layout.addWidget(self.stop_button)
+        self.output_shortcuts_panel = QWidget()
+        output_layout = QHBoxLayout(self.output_shortcuts_panel)
+        output_layout.setContentsMargins(0, 0, 0, 0)
+        output_layout.setSpacing(6)
+        output_layout.addWidget(self.open_output_folder_button)
+        output_layout.addWidget(self.open_latest_output_button)
+        output_layout.addWidget(self.open_report_button)
         layout.addWidget(self.progress, 1)
         layout.addWidget(self.status_label)
-        layout.addWidget(self.start_button)
-        layout.addWidget(self.stop_button)
-        layout.addWidget(self.open_output_folder_button)
-        layout.addWidget(self.open_latest_output_button)
-        layout.addWidget(self.open_report_button)
+        layout.addWidget(self.processing_actions_panel)
+        layout.addSpacing(8)
+        layout.addWidget(self.output_shortcuts_panel)
         return panel
 
     def choose_input_folder(self) -> None:
@@ -557,7 +577,7 @@ class MainWindow(QMainWindow):
         self.log.clear()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
-        self.status_label.setText("正在处理...")
+        self._set_processing_status(0, len(self.input_files))
 
         self.worker_thread = QThread(self)
         self.worker = BatchWorker(list(self.input_files), options)
@@ -574,9 +594,12 @@ class MainWindow(QMainWindow):
     @Slot(int, int)
     def _on_worker_progress(self, current: int, total: int) -> None:
         self.progress.setValue(current)
-        self.status_label.setText(f"完成 {current}/{total}")
+        self._set_processing_status(current, total)
 
-    @Slot(int, int, bool, str)
+    def _set_processing_status(self, current: int, total: int) -> None:
+        self.status_label.setText(f"正在处理 {current}/{total}")
+
+    @Slot(int, int, bool, str, str, str)
     def _on_worker_finished(
         self,
         success_count: int,
@@ -594,7 +617,8 @@ class MainWindow(QMainWindow):
         self.latest_output_path = Path(latest_output_path) if latest_output_path else None
         self.open_report_button.setEnabled(bool(self.latest_report_path and self.latest_report_path.exists()))
         self.open_latest_output_button.setEnabled(bool(self.latest_output_path and self.latest_output_path.exists()))
-        self.status_label.setText("就绪")
+        status_prefix = "已停止" if stopped else "处理完成"
+        self.status_label.setText(f"{status_prefix}，输出目录：{Path(output_dir)}")
         title = "处理已停止" if stopped else "处理完成"
         latest_line = f"\n最近输出：{self.latest_output_path.name}" if self.latest_output_path else ""
         QMessageBox.information(
