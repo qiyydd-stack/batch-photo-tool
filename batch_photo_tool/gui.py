@@ -658,13 +658,50 @@ class MainWindow(QMainWindow):
         self.open_latest_output_button.setEnabled(bool(self.latest_output_path and self.latest_output_path.exists()))
         status_prefix = "已停止" if stopped else "处理完成"
         self.status_label.setText(f"{status_prefix}，输出目录：{Path(output_dir)}")
-        title = "处理已停止" if stopped else "处理完成"
-        latest_line = f"\n最近输出：{self.latest_output_path.name}" if self.latest_output_path else ""
-        QMessageBox.information(
+        self._show_batch_finished_summary(
+            success_count=success_count,
+            failed_count=failed_count,
+            stopped=stopped,
+            output_dir=output_dir,
+            report_path=report_path,
+            latest_output_name=self.latest_output_path.name if self.latest_output_path else "",
+        )
+
+    def _show_batch_finished_summary(
+        self,
+        success_count: int,
+        failed_count: int,
+        stopped: bool,
+        output_dir: str,
+        report_path: str,
+        latest_output_name: str,
+    ) -> None:
+        title = "处理已停止" if stopped else ("处理完成，有失败项" if failed_count else "处理完成")
+        latest_line = f"\n最近输出：{latest_output_name}" if latest_output_name else ""
+        failure_line = "\n有失败项，请打开报告查看具体文件和错误信息。" if failed_count else "\n可以打开输出目录查看成品。"
+        message = (
+            f"成功 {success_count} 张，失败 {failed_count} 张。"
+            f"\n输出目录：{output_dir}"
+            f"\n报告：{report_path}"
+            f"{latest_line}"
+            f"{failure_line}"
+        )
+        answer = QMessageBox.question(
             self,
             title,
-            f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}\n报告：{report_path}{latest_line}",
+            message,
+            QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Ok,
+            QMessageBox.StandardButton.Ok,
         )
+        if answer != QMessageBox.StandardButton.Open:
+            return
+        report = Path(report_path) if report_path else None
+        if failed_count and report and report.exists():
+            os.startfile(report)
+            return
+        output = Path(output_dir)
+        if output.exists():
+            os.startfile(output)
 
     def open_output_folder(self) -> None:
         try:

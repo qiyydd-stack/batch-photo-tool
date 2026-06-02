@@ -28,7 +28,11 @@ def test_footer_groups_processing_and_output_shortcuts():
 def test_status_text_reports_progress_and_output_directory(tmp_path, monkeypatch):
     get_app()
     window = MainWindow()
-    monkeypatch.setattr(gui_module.QMessageBox, "information", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "question",
+        lambda *args, **kwargs: gui_module.QMessageBox.StandardButton.Ok,
+    )
 
     window.input_files = [tmp_path / "first.jpg", tmp_path / "second.jpg"]
     window.progress.setRange(0, len(window.input_files))

@@ -61,3 +61,53 @@ def test_start_processing_stops_when_confirmation_is_cancelled(tmp_path, monkeyp
     assert window.start_button.isEnabled()
     assert not window.stop_button.isEnabled()
     assert window.progress.value() == 0
+
+
+def test_finished_summary_opens_report_when_batch_has_failures(tmp_path, monkeypatch):
+    get_app()
+    window = MainWindow()
+    report_path = tmp_path / "batch_report.csv"
+    report_path.write_text("status,error", encoding="utf-8")
+    opened_paths = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "question",
+        lambda *args, **kwargs: gui_module.QMessageBox.StandardButton.Open,
+    )
+    monkeypatch.setattr(gui_module.os, "startfile", lambda path: opened_paths.append(path))
+
+    window._show_batch_finished_summary(
+        success_count=2,
+        failed_count=1,
+        stopped=False,
+        output_dir=str(tmp_path),
+        report_path=str(report_path),
+        latest_output_name="edited.jpg",
+    )
+
+    assert opened_paths == [report_path]
+
+
+def test_finished_summary_opens_output_folder_when_batch_has_no_failures(tmp_path, monkeypatch):
+    get_app()
+    window = MainWindow()
+    report_path = tmp_path / "batch_report.csv"
+    report_path.write_text("status,error", encoding="utf-8")
+    opened_paths = []
+    monkeypatch.setattr(
+        gui_module.QMessageBox,
+        "question",
+        lambda *args, **kwargs: gui_module.QMessageBox.StandardButton.Open,
+    )
+    monkeypatch.setattr(gui_module.os, "startfile", lambda path: opened_paths.append(path))
+
+    window._show_batch_finished_summary(
+        success_count=3,
+        failed_count=0,
+        stopped=False,
+        output_dir=str(tmp_path),
+        report_path=str(report_path),
+        latest_output_name="edited.jpg",
+    )
+
+    assert opened_paths == [tmp_path]
