@@ -50,7 +50,7 @@ class BatchWorker(QObject):
 
     progress = Signal(int, int)
     log = Signal(str)
-    finished = Signal(int, int, bool, str, str)
+    finished = Signal(int, int, bool, str, str, str)
 
     def __init__(self, paths: list[Path], options: ProcessingOptions) -> None:
         super().__init__()
@@ -63,6 +63,7 @@ class BatchWorker(QObject):
         success_count = 0
         failed_count = 0
         stopped = False
+        latest_output_path = ""
         report_rows: list[BatchReportRow] = []
         for offset, path in enumerate(self.paths):
             if self._stop_requested:
@@ -89,6 +90,7 @@ class BatchWorker(QObject):
             else:
                 if result.success and result.output_path:
                     success_count += 1
+                    latest_output_path = str(result.output_path)
                     report_rows.append(
                         BatchReportRow(
                             source_path=path,
@@ -114,7 +116,14 @@ class BatchWorker(QObject):
             self.progress.emit(offset + 1, len(self.paths))
         report_path = build_report_path(self.options.output_dir)
         write_batch_report(report_path, report_rows)
-        self.finished.emit(success_count, failed_count, stopped, str(self.options.output_dir), str(report_path))
+        self.finished.emit(
+            success_count,
+            failed_count,
+            stopped,
+            str(self.options.output_dir),
+            str(report_path),
+            latest_output_path,
+        )
 
     def request_stop(self) -> None:
         self._stop_requested = True
@@ -162,6 +171,7 @@ class MainWindow(QMainWindow):
         self.worker_thread: QThread | None = None
         self.worker: BatchWorker | None = None
         self.latest_report_path: Path | None = None
+        self.latest_output_path: Path | None = None
         self.builtin_preset_names = {preset.name for preset in list_presets()}
         self.custom_presets = {}
         self._build_ui()
@@ -347,16 +357,23 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("就绪")
         self.start_button = QPushButton("开始批处理")
         self.stop_button = QPushButton("停止")
+        self.open_output_folder_button = QPushButton("打开输出文件夹")
+        self.open_latest_output_button = QPushButton("打开最近输出文件")
         self.open_report_button = QPushButton("打开最近报告")
         self.stop_button.setEnabled(False)
+        self.open_latest_output_button.setEnabled(False)
         self.open_report_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_processing)
         self.stop_button.clicked.connect(self.request_stop)
+        self.open_output_folder_button.clicked.connect(self.open_output_folder)
+        self.open_latest_output_button.clicked.connect(self.open_latest_output_file)
         self.open_report_button.clicked.connect(self.open_latest_report)
         layout.addWidget(self.progress, 1)
         layout.addWidget(self.status_label)
         layout.addWidget(self.start_button)
         layout.addWidget(self.stop_button)
+        layout.addWidget(self.open_output_folder_button)
+        layout.addWidget(self.open_latest_output_button)
         layout.addWidget(self.open_report_button)
         return panel
 
@@ -561,21 +578,47 @@ class MainWindow(QMainWindow):
 
     @Slot(int, int, bool, str)
     def _on_worker_finished(
-        self, success_count: int, failed_count: int, stopped: bool, output_dir: str, report_path: str
+        self,
+        success_count: int,
+        failed_count: int,
+        stopped: bool,
+        output_dir: str,
+        report_path: str,
+        latest_output_path: str,
     ) -> None:
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.worker = None
         self.worker_thread = None
         self.latest_report_path = Path(report_path) if report_path else None
+        self.latest_output_path = Path(latest_output_path) if latest_output_path else None
         self.open_report_button.setEnabled(bool(self.latest_report_path and self.latest_report_path.exists()))
+        self.open_latest_output_button.setEnabled(bool(self.latest_output_path and self.latest_output_path.exists()))
         self.status_label.setText("就绪")
         title = "处理已停止" if stopped else "处理完成"
+        latest_line = f"\n最近输出：{self.latest_output_path.name}" if self.latest_output_path else ""
         QMessageBox.information(
             self,
             title,
-            f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}\n报告：{report_path}",
+            f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}\n报告：{report_path}{latest_line}",
         )
+
+    def open_output_folder(self) -> None:
+        try:
+            output_dir = self._collect_options(allow_missing_output=True, validate_watermark=False).output_dir
+        except ValueError as exc:
+            QMessageBox.warning(self, "无法打开", str(exc))
+            return
+        if not output_dir.exists():
+            QMessageBox.warning(self, "输出目录不存在", f"输出目录不存在：{output_dir}")
+            return
+        os.startfile(output_dir)
+
+    def open_latest_output_file(self) -> None:
+        if not self.latest_output_path or not self.latest_output_path.exists():
+            QMessageBox.warning(self, "没有输出文件", "还没有可打开的最近输出文件。")
+            return
+        os.startfile(self.latest_output_path)
 
     def open_latest_report(self) -> None:
         if not self.latest_report_path or not self.latest_report_path.exists():
