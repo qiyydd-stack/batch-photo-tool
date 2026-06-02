@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from io import BytesIO
+import os
 from pathlib import Path
+import time
 
 from PIL import Image
 from PySide6.QtCore import QObject, QSize, QThread, Qt, Signal, Slot
@@ -39,6 +41,7 @@ from .image_processor import process_image, render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
 from .preview import load_preview
+from .reporting import BatchReportRow, build_report_path, write_batch_report
 from .settings import AppSettings, adjustment_preset_from_options, load_settings, save_settings
 
 
@@ -47,7 +50,7 @@ class BatchWorker(QObject):
 
     progress = Signal(int, int)
     log = Signal(str)
-    finished = Signal(int, int, bool, str)
+    finished = Signal(int, int, bool, str, str)
 
     def __init__(self, paths: list[Path], options: ProcessingOptions) -> None:
         super().__init__()
@@ -60,26 +63,58 @@ class BatchWorker(QObject):
         success_count = 0
         failed_count = 0
         stopped = False
+        report_rows: list[BatchReportRow] = []
         for offset, path in enumerate(self.paths):
             if self._stop_requested:
                 stopped = True
                 self.log.emit("用户停止了批处理。")
                 break
             sequence = self.options.rename_start + offset
+            started_at = time.perf_counter()
             try:
                 result = process_image(path, self.options, sequence)
             except Exception as exc:
                 failed_count += 1
-                self.log.emit(f"失败: {path.name} - {exc}")
+                error = str(exc)
+                report_rows.append(
+                    BatchReportRow(
+                        source_path=path,
+                        output_path=None,
+                        status="失败",
+                        error=error,
+                        duration_seconds=time.perf_counter() - started_at,
+                    )
+                )
+                self.log.emit(f"失败: {path.name} - {error}")
             else:
                 if result.success and result.output_path:
                     success_count += 1
+                    report_rows.append(
+                        BatchReportRow(
+                            source_path=path,
+                            output_path=result.output_path,
+                            status="成功",
+                            error="",
+                            duration_seconds=time.perf_counter() - started_at,
+                        )
+                    )
                     self.log.emit(f"完成: {path.name} -> {result.output_path.name}")
                 else:
                     failed_count += 1
+                    report_rows.append(
+                        BatchReportRow(
+                            source_path=path,
+                            output_path=result.output_path,
+                            status="失败",
+                            error=result.error,
+                            duration_seconds=time.perf_counter() - started_at,
+                        )
+                    )
                     self.log.emit(f"失败: {path.name} - {result.error}")
             self.progress.emit(offset + 1, len(self.paths))
-        self.finished.emit(success_count, failed_count, stopped, str(self.options.output_dir))
+        report_path = build_report_path(self.options.output_dir)
+        write_batch_report(report_path, report_rows)
+        self.finished.emit(success_count, failed_count, stopped, str(self.options.output_dir), str(report_path))
 
     def request_stop(self) -> None:
         self._stop_requested = True
@@ -126,6 +161,7 @@ class MainWindow(QMainWindow):
         self.stop_requested = False
         self.worker_thread: QThread | None = None
         self.worker: BatchWorker | None = None
+        self.latest_report_path: Path | None = None
         self.builtin_preset_names = {preset.name for preset in list_presets()}
         self.custom_presets = {}
         self._build_ui()
@@ -311,13 +347,17 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("就绪")
         self.start_button = QPushButton("开始批处理")
         self.stop_button = QPushButton("停止")
+        self.open_report_button = QPushButton("打开最近报告")
         self.stop_button.setEnabled(False)
+        self.open_report_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_processing)
         self.stop_button.clicked.connect(self.request_stop)
+        self.open_report_button.clicked.connect(self.open_latest_report)
         layout.addWidget(self.progress, 1)
         layout.addWidget(self.status_label)
         layout.addWidget(self.start_button)
         layout.addWidget(self.stop_button)
+        layout.addWidget(self.open_report_button)
         return panel
 
     def choose_input_folder(self) -> None:
@@ -520,14 +560,28 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"完成 {current}/{total}")
 
     @Slot(int, int, bool, str)
-    def _on_worker_finished(self, success_count: int, failed_count: int, stopped: bool, output_dir: str) -> None:
+    def _on_worker_finished(
+        self, success_count: int, failed_count: int, stopped: bool, output_dir: str, report_path: str
+    ) -> None:
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.worker = None
         self.worker_thread = None
+        self.latest_report_path = Path(report_path) if report_path else None
+        self.open_report_button.setEnabled(bool(self.latest_report_path and self.latest_report_path.exists()))
         self.status_label.setText("就绪")
         title = "处理已停止" if stopped else "处理完成"
-        QMessageBox.information(self, title, f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}")
+        QMessageBox.information(
+            self,
+            title,
+            f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}\n报告：{report_path}",
+        )
+
+    def open_latest_report(self) -> None:
+        if not self.latest_report_path or not self.latest_report_path.exists():
+            QMessageBox.warning(self, "没有报告", "还没有可打开的批处理报告。")
+            return
+        os.startfile(self.latest_report_path)
 
     def _collect_options(self, allow_missing_output: bool = False, validate_watermark: bool = True) -> ProcessingOptions:
         output_text = self.output_edit.text().strip()
