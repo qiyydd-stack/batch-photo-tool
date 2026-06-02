@@ -22,7 +22,6 @@ def list_presets() -> list[ColorPreset]:
 
 
 def get_preset(name: str) -> ColorPreset:
-    """Return the named preset, falling back to natural enhancement."""
+    """Return the named preset, falling back to a neutral preset."""
 
-    return _PRESETS.get(name, _PRESETS["自然增强"])
-
+    return _PRESETS.get(name, ColorPreset(name))

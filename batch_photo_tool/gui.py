@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -38,6 +39,7 @@ from .image_processor import process_image, render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
 from .preview import load_preview
+from .settings import AppSettings, adjustment_preset_from_options, load_settings, save_settings
 
 
 class BatchWorker(QObject):
@@ -94,7 +96,10 @@ class MainWindow(QMainWindow):
         self.stop_requested = False
         self.worker_thread: QThread | None = None
         self.worker: BatchWorker | None = None
+        self.builtin_preset_names = {preset.name for preset in list_presets()}
+        self.custom_presets = {}
         self._build_ui()
+        self._load_app_settings()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -142,8 +147,7 @@ class MainWindow(QMainWindow):
         group = QGroupBox("调整与预设")
         form = QFormLayout(group)
         self.preset_combo = QComboBox()
-        for preset in list_presets():
-            self.preset_combo.addItem(preset.name)
+        self._refresh_preset_combo()
         self.exposure_spin = _double_spin(-2.0, 2.0, 0.05, 0.0)
         self.contrast_spin = _double_spin(0.1, 3.0, 0.05, 1.0)
         self.saturation_spin = _double_spin(0.0, 3.0, 0.05, 1.0)
@@ -167,6 +171,17 @@ class MainWindow(QMainWindow):
         form.addRow("裁剪宽度", self.crop_w_spin)
         form.addRow("裁剪高度", self.crop_h_spin)
         form.addRow("最大边缩放", self.max_edge_spin)
+        preset_buttons = QWidget()
+        preset_button_layout = QHBoxLayout(preset_buttons)
+        preset_button_layout.setContentsMargins(0, 0, 0, 0)
+        save_preset_button = QPushButton("保存为预设")
+        delete_preset_button = QPushButton("删除自定义预设")
+        save_preset_button.clicked.connect(self.save_custom_preset)
+        delete_preset_button.clicked.connect(self.delete_custom_preset)
+        preset_button_layout.addWidget(save_preset_button)
+        preset_button_layout.addWidget(delete_preset_button)
+        form.addRow("", preset_buttons)
+        self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         return group
 
     def _build_output_group(self) -> QGroupBox:
@@ -306,6 +321,59 @@ class MainWindow(QMainWindow):
         if path:
             self.watermark_image.setText(path)
 
+    def save_custom_preset(self) -> None:
+        name, accepted = QInputDialog.getText(self, "保存为预设", "预设名称")
+        name = name.strip()
+        if not accepted or not name:
+            return
+        if name in self.builtin_preset_names:
+            QMessageBox.warning(self, "名称不可用", "不能覆盖内置预设，请换一个名称。")
+            return
+        try:
+            options = self._collect_options(allow_missing_output=True, validate_watermark=False)
+        except ValueError as exc:
+            QMessageBox.warning(self, "参数错误", str(exc))
+            return
+        self.custom_presets[name] = adjustment_preset_from_options(name, options)
+        self._refresh_preset_combo(name)
+        self._save_app_settings()
+        QMessageBox.information(self, "已保存", f"已保存自定义预设：{name}")
+
+    def delete_custom_preset(self) -> None:
+        name = self.preset_combo.currentText()
+        if name not in self.custom_presets:
+            QMessageBox.warning(self, "无法删除", "只能删除自定义预设，不能删除内置预设。")
+            return
+        del self.custom_presets[name]
+        self._refresh_preset_combo("自然增强")
+        self._save_app_settings()
+        QMessageBox.information(self, "已删除", f"已删除自定义预设：{name}")
+
+    def _on_preset_changed(self, name: str) -> None:
+        preset = self.custom_presets.get(name)
+        if preset is None:
+            return
+        self.exposure_spin.setValue(preset.exposure)
+        self.contrast_spin.setValue(preset.contrast)
+        self.saturation_spin.setValue(preset.saturation)
+        self.warmth_spin.setValue(preset.warmth)
+        self.tint_spin.setValue(preset.tint)
+        self.sharpness_spin.setValue(preset.sharpness)
+
+    def _refresh_preset_combo(self, selected_name: str | None = None) -> None:
+        selected_name = selected_name or (self.preset_combo.currentText() if hasattr(self, "preset_combo") else "")
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        for preset in list_presets():
+            self.preset_combo.addItem(preset.name)
+        for name in sorted(self.custom_presets):
+            self.preset_combo.addItem(name)
+        if selected_name:
+            index = self.preset_combo.findText(selected_name)
+            if index >= 0:
+                self.preset_combo.setCurrentIndex(index)
+        self.preset_combo.blockSignals(False)
+
     def update_preview(self) -> None:
         path = self._selected_preview_path()
         if path is None:
@@ -418,13 +486,15 @@ class MainWindow(QMainWindow):
         title = "处理已停止" if stopped else "处理完成"
         QMessageBox.information(self, title, f"成功 {success_count} 张，失败 {failed_count} 张。\n输出目录：{output_dir}")
 
-    def _collect_options(self) -> ProcessingOptions:
+    def _collect_options(self, allow_missing_output: bool = False, validate_watermark: bool = True) -> ProcessingOptions:
         output_text = self.output_edit.text().strip()
         if not output_text:
-            raise ValueError("请选择输出文件夹。")
+            if not allow_missing_output:
+                raise ValueError("请选择输出文件夹。")
+            output_text = "processed"
         output_dir = Path(output_text)
         watermark_image = Path(self.watermark_image.text().strip()) if self.watermark_image.text().strip() else None
-        if watermark_image and not watermark_image.exists():
+        if validate_watermark and watermark_image and not watermark_image.exists():
             raise ValueError("图片水印文件不存在。")
         crop_w = self.crop_w_spin.value()
         crop_h = self.crop_h_spin.value()
@@ -459,6 +529,50 @@ class MainWindow(QMainWindow):
             ),
         )
 
+    def _load_app_settings(self) -> None:
+        settings = load_settings()
+        self.custom_presets = dict(settings.custom_presets or {})
+        self._refresh_preset_combo(settings.options.preset_name if settings.options else "自然增强")
+        if settings.options is not None:
+            self._apply_options_to_controls(settings.options)
+
+    def _save_app_settings(self) -> None:
+        try:
+            options = self._collect_options(allow_missing_output=True, validate_watermark=False)
+        except ValueError:
+            options = None
+        save_settings(settings=AppSettings(options=options, custom_presets=self.custom_presets))
+
+    def _apply_options_to_controls(self, options: ProcessingOptions) -> None:
+        self.output_edit.setText(str(options.output_dir))
+        _set_combo_text(self.format_combo, options.output_format)
+        _set_combo_text(self.preset_combo, options.preset_name)
+        self.quality_spin.setValue(options.quality)
+        self.exposure_spin.setValue(options.exposure)
+        self.contrast_spin.setValue(options.contrast)
+        self.saturation_spin.setValue(options.saturation)
+        self.warmth_spin.setValue(options.warmth)
+        self.tint_spin.setValue(options.tint)
+        self.sharpness_spin.setValue(options.sharpness)
+        self.auto_wb_check.setChecked(options.auto_white_balance)
+        self.distortion_spin.setValue(options.distortion)
+        self.crop_w_spin.setValue(options.crop_width)
+        self.crop_h_spin.setValue(options.crop_height)
+        self.max_edge_spin.setValue(options.max_edge)
+        self.prefix_edit.setText(options.rename_prefix)
+        self.start_spin.setValue(options.rename_start)
+        self.digits_spin.setValue(options.rename_digits)
+        self.watermark_check.setChecked(options.watermark.enabled)
+        self.watermark_text.setText(options.watermark.text)
+        self.watermark_image.setText(str(options.watermark.image_path) if options.watermark.image_path else "")
+        _set_combo_text(self.watermark_position, options.watermark.position)
+        self.watermark_opacity.setValue(options.watermark.opacity)
+        self.watermark_size.setValue(options.watermark.size_percent)
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt uses camelCase event names.
+        self._save_app_settings()
+        super().closeEvent(event)
+
     def _append_log(self, message: str) -> None:
         self.log.appendPlainText(message)
 
@@ -486,6 +600,12 @@ def _int_spin(minimum: int, maximum: int, value: int) -> QSpinBox:
     spin.setRange(minimum, maximum)
     spin.setValue(value)
     return spin
+
+
+def _set_combo_text(combo: QComboBox, value: str) -> None:
+    index = combo.findText(value)
+    if index >= 0:
+        combo.setCurrentIndex(index)
 
 
 def _pil_to_pixmap(image: Image.Image) -> QPixmap:

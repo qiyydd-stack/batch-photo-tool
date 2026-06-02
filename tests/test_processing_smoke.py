@@ -15,6 +15,14 @@ def test_builtin_presets_include_natural_enhance():
     assert get_preset("自然增强").exposure == 0.08
 
 
+def test_unknown_preset_is_neutral_for_custom_gui_presets():
+    preset = get_preset("My Custom Preset")
+
+    assert preset.exposure == 0.0
+    assert preset.contrast == 1.0
+    assert preset.saturation == 1.0
+
+
 def test_output_path_uses_prefix_sequence_and_format(tmp_path):
     existing = tmp_path / "photo_001.jpg"
     existing.write_bytes(b"existing")
