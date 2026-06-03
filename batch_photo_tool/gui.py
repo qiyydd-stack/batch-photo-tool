@@ -5,11 +5,10 @@ from __future__ import annotations
 from io import BytesIO
 import os
 from pathlib import Path
-import time
 
 from PIL import Image
-from PySide6.QtCore import QObject, QSize, QThread, Qt, Signal, Slot
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QSize, QThread, Qt, Slot
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -37,12 +36,14 @@ from PySide6.QtWidgets import (
 )
 
 from .file_utils import expand_input_paths, merge_unique_images
-from .image_processor import process_image, render_processed_preview
+from .image_processor import render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
 from .preview import load_preview
-from .reporting import BatchReportRow, build_report_path, read_failed_source_paths, write_batch_report
+from .reporting import read_failed_source_paths
 from .settings import AppSettings, adjustment_preset_from_options, load_settings, save_settings
+from .widgets import DroppableListWidget, thumbnail_icon
+from .workers import BatchWorker
 
 
 OUTPUT_TEMPLATES = {
@@ -58,131 +59,6 @@ CONFLICT_STRATEGIES = {
     "跳过已有文件": "skip",
     "覆盖已有文件": "overwrite",
 }
-
-
-class BatchWorker(QObject):
-    """Run batch processing away from the GUI thread."""
-
-    progress = Signal(int, int)
-    log = Signal(str)
-    finished = Signal(int, int, bool, str, str, str)
-
-    def __init__(self, paths: list[Path], options: ProcessingOptions) -> None:
-        super().__init__()
-        self.paths = paths
-        self.options = options
-        self._stop_requested = False
-
-    @Slot()
-    def run(self) -> None:
-        success_count = 0
-        failed_count = 0
-        stopped = False
-        latest_output_path = ""
-        report_rows: list[BatchReportRow] = []
-        for offset, path in enumerate(self.paths):
-            if self._stop_requested:
-                stopped = True
-                self.log.emit("用户停止了批处理。")
-                break
-            sequence = self.options.rename_start + offset
-            started_at = time.perf_counter()
-            try:
-                result = process_image(path, self.options, sequence)
-            except Exception as exc:
-                failed_count += 1
-                error = str(exc)
-                report_rows.append(
-                    BatchReportRow(
-                        source_path=path,
-                        output_path=None,
-                        status="失败",
-                        error=error,
-                        duration_seconds=time.perf_counter() - started_at,
-                    )
-                )
-                self.log.emit(f"失败: {path.name} - {error}")
-            else:
-                if result.skipped:
-                    report_rows.append(
-                        BatchReportRow(
-                            source_path=path,
-                            output_path=result.output_path,
-                            status="跳过",
-                            error=result.error,
-                            duration_seconds=time.perf_counter() - started_at,
-                        )
-                    )
-                    self.log.emit(f"跳过: {path.name} - 输出文件已存在")
-                elif result.success and result.output_path:
-                    success_count += 1
-                    latest_output_path = str(result.output_path)
-                    report_rows.append(
-                        BatchReportRow(
-                            source_path=path,
-                            output_path=result.output_path,
-                            status="成功",
-                            error="",
-                            duration_seconds=time.perf_counter() - started_at,
-                        )
-                    )
-                    self.log.emit(f"完成: {path.name} -> {result.output_path.name}")
-                else:
-                    failed_count += 1
-                    report_rows.append(
-                        BatchReportRow(
-                            source_path=path,
-                            output_path=result.output_path,
-                            status="失败",
-                            error=result.error,
-                            duration_seconds=time.perf_counter() - started_at,
-                        )
-                    )
-                    self.log.emit(f"失败: {path.name} - {result.error}")
-            self.progress.emit(offset + 1, len(self.paths))
-        report_path = build_report_path(self.options.output_dir)
-        write_batch_report(report_path, report_rows)
-        self.finished.emit(
-            success_count,
-            failed_count,
-            stopped,
-            str(self.options.output_dir),
-            str(report_path),
-            latest_output_path,
-        )
-
-    def request_stop(self) -> None:
-        self._stop_requested = True
-
-
-class DroppableListWidget(QListWidget):
-    """Queue list that accepts dragged image files and folders."""
-
-    pathsDropped = Signal(list)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setAcceptDrops(True)
-
-    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-            return
-        super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-            return
-        super().dragMoveEvent(event)
-
-    def dropEvent(self, event) -> None:  # noqa: N802 - Qt event names are camelCase.
-        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        if paths:
-            self.pathsDropped.emit(paths)
-            event.acceptProposedAction()
-            return
-        super().dropEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -970,7 +846,7 @@ class MainWindow(QMainWindow):
             item.setToolTip(str(path))
             item.setData(Qt.ItemDataRole.UserRole, str(path))
             item.setSizeHint(QSize(260, 82))
-            icon = _thumbnail_icon(path)
+            icon = thumbnail_icon(path)
             if icon is not None:
                 item.setIcon(icon)
             self.file_list.addItem(item)
@@ -1004,13 +880,6 @@ def _conflict_strategy_label(value: str) -> str:
         if strategy == value:
             return label
     return "自动改名"
-
-
-def _thumbnail_icon(path: Path) -> QIcon | None:
-    preview = load_preview(path, max_size=(72, 72))
-    if preview.thumbnail is None:
-        return None
-    return QIcon(_pil_to_pixmap(preview.thumbnail))
 
 
 def _pil_to_pixmap(image: Image.Image) -> QPixmap:
