@@ -336,12 +336,14 @@ class MainWindow(QMainWindow):
         self.file_list.itemSelectionChanged.connect(self.update_preview)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.preview_image = QLabel("选择一张图片进行预览")
-        self.preview_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_image.setMinimumHeight(260)
-        self.preview_image.setStyleSheet("QLabel { border: 1px solid #b8b8b8; background: #f4f4f4; }")
-        self.preview_meta = QLabel("未选择图片")
-        self.preview_meta.setWordWrap(True)
+        self.original_preview_image = self._build_preview_image_label("选择一张图片进行预览")
+        self.processed_preview_image = self._build_preview_image_label("点击刷新效果预览")
+        self.preview_image = self.original_preview_image
+        self.original_preview_meta = QLabel("未选择图片")
+        self.original_preview_meta.setWordWrap(True)
+        self.processed_preview_meta = QLabel("未生成效果预览")
+        self.processed_preview_meta.setWordWrap(True)
+        self.preview_meta = self.original_preview_meta
         buttons = QWidget()
         button_layout = QHBoxLayout(buttons)
         button_layout.setContentsMargins(0, 0, 0, 0)
@@ -357,8 +359,15 @@ class MainWindow(QMainWindow):
         layout.addWidget(buttons)
         layout.addWidget(self.file_list, 4)
         layout.addWidget(self._section_label("预览"))
-        layout.addWidget(self.preview_image, 3)
-        layout.addWidget(self.preview_meta)
+        preview_panel = QWidget()
+        preview_layout = QHBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(8)
+        original_panel = self._build_preview_panel("原图", self.original_preview_image, self.original_preview_meta)
+        processed_panel = self._build_preview_panel("处理后", self.processed_preview_image, self.processed_preview_meta)
+        preview_layout.addWidget(original_panel, 1)
+        preview_layout.addWidget(processed_panel, 1)
+        layout.addWidget(preview_panel, 3)
         preview_buttons = QWidget()
         preview_button_layout = QHBoxLayout(preview_buttons)
         preview_button_layout.setContentsMargins(0, 0, 0, 0)
@@ -372,6 +381,23 @@ class MainWindow(QMainWindow):
         layout.addWidget(preview_buttons)
         layout.addWidget(self._section_label("处理日志"))
         layout.addWidget(self.log, 1)
+        return panel
+
+    def _build_preview_image_label(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setMinimumHeight(260)
+        label.setStyleSheet("QLabel { border: 1px solid #b8b8b8; background: #f4f4f4; }")
+        return label
+
+    def _build_preview_panel(self, title: str, image_label: QLabel, meta_label: QLabel) -> QWidget:
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self._section_label(title))
+        layout.addWidget(image_label, 1)
+        layout.addWidget(meta_label)
         return panel
 
     def _section_label(self, text: str) -> QLabel:
@@ -509,43 +535,52 @@ class MainWindow(QMainWindow):
     def update_preview(self) -> None:
         path = self._selected_preview_path()
         if path is None:
-            self.preview_image.setText("选择一张图片进行预览")
-            self.preview_image.setPixmap(QPixmap())
-            self.preview_meta.setText("未选择图片")
+            self.original_preview_image.setPixmap(QPixmap())
+            self.original_preview_image.setText("选择一张图片进行预览")
+            self.original_preview_meta.setText("未选择图片")
+            self.processed_preview_image.setPixmap(QPixmap())
+            self.processed_preview_image.setText("点击刷新效果预览")
+            self.processed_preview_meta.setText("未生成效果预览")
             return
 
         preview = load_preview(path)
         if preview.error or preview.thumbnail is None:
-            self.preview_image.setText("无法预览")
-            self.preview_image.setPixmap(QPixmap())
-            self.preview_meta.setText(f"{path.name}\n{preview.error}")
+            self.original_preview_image.setPixmap(QPixmap())
+            self.original_preview_image.setText("无法预览")
+            self.original_preview_meta.setText(f"{path.name}\n{preview.error}")
+            self.processed_preview_image.setPixmap(QPixmap())
+            self.processed_preview_image.setText("点击刷新效果预览")
+            self.processed_preview_meta.setText("未生成效果预览")
             return
 
-        self.preview_image.setText("")
-        self.preview_image.setPixmap(_pil_to_pixmap(preview.thumbnail))
-        self.preview_meta.setText(
+        self.original_preview_image.setText("")
+        self.original_preview_image.setPixmap(_pil_to_pixmap(preview.thumbnail))
+        self.original_preview_meta.setText(
             f"{path.name}\n格式: {preview.format or '未知'}    尺寸: {preview.width} x {preview.height}"
         )
+        self.processed_preview_image.setPixmap(QPixmap())
+        self.processed_preview_image.setText("点击刷新效果预览")
+        self.processed_preview_meta.setText("未生成效果预览")
 
     def update_processed_preview(self) -> None:
         path = self._selected_preview_path()
         if path is None:
-            self.preview_image.setText("选择一张图片进行预览")
-            self.preview_image.setPixmap(QPixmap())
-            self.preview_meta.setText("未选择图片")
+            self.processed_preview_image.setPixmap(QPixmap())
+            self.processed_preview_image.setText("选择一张图片进行预览")
+            self.processed_preview_meta.setText("未选择图片")
             return
         try:
             options = self._collect_options()
             image = render_processed_preview(path, options)
         except Exception as exc:
-            self.preview_image.setText("无法生成效果预览")
-            self.preview_image.setPixmap(QPixmap())
-            self.preview_meta.setText(f"{path.name}\n{exc}")
+            self.processed_preview_image.setPixmap(QPixmap())
+            self.processed_preview_image.setText("无法生成效果预览")
+            self.processed_preview_meta.setText(f"{path.name}\n{exc}")
             return
 
-        self.preview_image.setText("")
-        self.preview_image.setPixmap(_pil_to_pixmap(image))
-        self.preview_meta.setText(f"{path.name}\n效果预览    尺寸: {image.width} x {image.height}")
+        self.processed_preview_image.setText("")
+        self.processed_preview_image.setPixmap(_pil_to_pixmap(image))
+        self.processed_preview_meta.setText(f"{path.name}\n效果预览    尺寸: {image.width} x {image.height}")
 
     def _selected_preview_path(self) -> Path | None:
         selected = self.file_list.selectedItems()
