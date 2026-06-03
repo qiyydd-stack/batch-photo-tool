@@ -53,6 +53,12 @@ OUTPUT_TEMPLATES = {
     "PNG 保真": {"format": "PNG", "quality": 100, "max_edge": 0, "prefix": "png"},
 }
 
+CONFLICT_STRATEGIES = {
+    "自动改名": "rename",
+    "跳过已有文件": "skip",
+    "覆盖已有文件": "overwrite",
+}
+
 
 class BatchWorker(QObject):
     """Run batch processing away from the GUI thread."""
@@ -97,7 +103,18 @@ class BatchWorker(QObject):
                 )
                 self.log.emit(f"失败: {path.name} - {error}")
             else:
-                if result.success and result.output_path:
+                if result.skipped:
+                    report_rows.append(
+                        BatchReportRow(
+                            source_path=path,
+                            output_path=result.output_path,
+                            status="跳过",
+                            error=result.error,
+                            duration_seconds=time.perf_counter() - started_at,
+                        )
+                    )
+                    self.log.emit(f"跳过: {path.name} - 输出文件已存在")
+                elif result.success and result.output_path:
                     success_count += 1
                     latest_output_path = str(result.output_path)
                     report_rows.append(
@@ -280,12 +297,15 @@ class MainWindow(QMainWindow):
         self.prefix_edit = QLineEdit("photo")
         self.start_spin = _int_spin(0, 999999, 1)
         self.digits_spin = _int_spin(1, 8, 3)
+        self.conflict_strategy_combo = QComboBox()
+        self.conflict_strategy_combo.addItems(list(CONFLICT_STRATEGIES))
         form.addRow("输出模板", self.output_template_combo)
         form.addRow("格式", self.format_combo)
         form.addRow("质量/压缩", self.quality_spin)
         form.addRow("文件前缀", self.prefix_edit)
         form.addRow("起始序号", self.start_spin)
         form.addRow("序号位数", self.digits_spin)
+        form.addRow("重名处理", self.conflict_strategy_combo)
         self.output_template_combo.currentTextChanged.connect(self._on_output_template_changed)
         return group
 
@@ -681,6 +701,7 @@ class MainWindow(QMainWindow):
                 f"输出目录：{options.output_dir}",
                 f"输出格式：{options.output_format}",
                 f"质量/压缩：{options.quality}",
+                f"重名处理：{_conflict_strategy_label(options.conflict_strategy)}",
                 f"调色预设：{options.preset_name}",
                 f"重命名：{options.rename_prefix}_{options.rename_start:0{options.rename_digits}d} 起",
                 f"水印：{self._watermark_summary(options.watermark)}",
@@ -847,6 +868,7 @@ class MainWindow(QMainWindow):
             rename_prefix=self.prefix_edit.text().strip() or "photo",
             rename_start=self.start_spin.value(),
             rename_digits=self.digits_spin.value(),
+            conflict_strategy=CONFLICT_STRATEGIES.get(self.conflict_strategy_combo.currentText(), "rename"),
             watermark=WatermarkOptions(
                 enabled=self.watermark_check.isChecked(),
                 text=self.watermark_text.text(),
@@ -890,6 +912,7 @@ class MainWindow(QMainWindow):
         self.prefix_edit.setText(options.rename_prefix)
         self.start_spin.setValue(options.rename_start)
         self.digits_spin.setValue(options.rename_digits)
+        _set_combo_text(self.conflict_strategy_combo, _conflict_strategy_label(options.conflict_strategy))
         self.watermark_check.setChecked(options.watermark.enabled)
         self.watermark_text.setText(options.watermark.text)
         self.watermark_image.setText(str(options.watermark.image_path) if options.watermark.image_path else "")
@@ -939,6 +962,13 @@ def _set_combo_text(combo: QComboBox, value: str) -> None:
     index = combo.findText(value)
     if index >= 0:
         combo.setCurrentIndex(index)
+
+
+def _conflict_strategy_label(value: str) -> str:
+    for label, strategy in CONFLICT_STRATEGIES.items():
+        if strategy == value:
+            return label
+    return "自动改名"
 
 
 def _thumbnail_icon(path: Path) -> QIcon | None:

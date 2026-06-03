@@ -59,6 +59,7 @@ class ProcessingOptions:
     rename_prefix: str = "photo"
     rename_start: int = 1
     rename_digits: int = 3
+    conflict_strategy: str = "rename"
     watermark: WatermarkOptions = field(default_factory=WatermarkOptions)
 
 
@@ -70,4 +71,4 @@ class ProcessingResult:
     success: bool
     output_path: Path | None = None
     error: str = ""
-
+    skipped: bool = False

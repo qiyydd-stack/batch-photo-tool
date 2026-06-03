@@ -39,6 +39,40 @@ def test_output_path_uses_prefix_sequence_and_format(tmp_path):
     assert output.name == "photo_001_1.jpg"
 
 
+def test_output_path_respects_skip_existing_strategy(tmp_path):
+    existing = tmp_path / "photo_001.jpg"
+    existing.write_bytes(b"existing")
+
+    output = build_output_path(
+        output_dir=tmp_path,
+        source_path=Path("input.png"),
+        output_format="JPEG",
+        prefix="photo",
+        sequence=1,
+        digits=3,
+        conflict_strategy="skip",
+    )
+
+    assert output == existing
+
+
+def test_output_path_respects_overwrite_strategy(tmp_path):
+    existing = tmp_path / "photo_001.jpg"
+    existing.write_bytes(b"existing")
+
+    output = build_output_path(
+        output_dir=tmp_path,
+        source_path=Path("input.png"),
+        output_format="JPEG",
+        prefix="photo",
+        sequence=1,
+        digits=3,
+        conflict_strategy="overwrite",
+    )
+
+    assert output == existing
+
+
 def test_merge_unique_images_keeps_order_and_deduplicates_supported_files(tmp_path):
     first = tmp_path / "first.jpg"
     second = tmp_path / "second.png"
@@ -94,6 +128,30 @@ def test_process_image_saves_generated_image_as_jpeg(tmp_path):
     assert result.output_path.suffix == ".jpg"
     with Image.open(result.output_path) as saved:
         assert max(saved.size) == 40
+
+
+def test_process_image_skips_existing_output_when_strategy_is_skip(tmp_path):
+    source = tmp_path / "source.jpg"
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    existing = output_dir / "photo_001.jpg"
+    Image.new("RGB", (80, 60), (120, 100, 80)).save(source)
+    existing.write_bytes(b"keep-me")
+    options = ProcessingOptions(
+        output_dir=output_dir,
+        output_format="JPEG",
+        rename_prefix="photo",
+        rename_start=1,
+        rename_digits=3,
+        conflict_strategy="skip",
+    )
+
+    result = process_image(source, options, sequence=1)
+
+    assert result.success is False
+    assert result.output_path == existing
+    assert result.skipped is True
+    assert existing.read_bytes() == b"keep-me"
 
 
 def test_render_processed_preview_returns_thumbnail_without_saving_output(tmp_path):

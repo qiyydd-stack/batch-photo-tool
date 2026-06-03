@@ -82,6 +82,17 @@ def test_output_template_applies_common_export_settings():
     assert window.prefix_edit.text() == "share"
 
 
+def test_collect_options_includes_conflict_strategy(tmp_path):
+    get_app()
+    window = MainWindow()
+    window.output_edit.setText(str(tmp_path / "out"))
+    window.conflict_strategy_combo.setCurrentText("跳过已有文件")
+
+    options = window._collect_options()
+
+    assert options.conflict_strategy == "skip"
+
+
 def test_finished_summary_opens_report_when_batch_has_failures(tmp_path, monkeypatch):
     get_app()
     window = MainWindow()

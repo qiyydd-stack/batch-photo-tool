@@ -66,13 +66,16 @@ def build_output_path(
     prefix: str,
     sequence: int,
     digits: int,
+    conflict_strategy: str = "rename",
 ) -> Path:
-    """Build a collision-safe output path for one processed image."""
+    """Build an output path for one processed image using the configured conflict strategy."""
 
     suffix = SUPPORTED_OUTPUT_FORMATS[output_format.upper()]
     stem_prefix = safe_filename(prefix, source_path.stem)
     base_name = f"{stem_prefix}_{sequence:0{max(digits, 1)}d}"
     candidate = output_dir / f"{base_name}{suffix}"
+    if conflict_strategy in {"skip", "overwrite"}:
+        return candidate
     collision = 1
     while candidate.exists():
         candidate = output_dir / f"{base_name}_{collision}{suffix}"

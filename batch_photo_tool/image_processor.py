@@ -42,7 +42,16 @@ def process_image(path: Path, options: ProcessingOptions, sequence: int) -> Proc
         prefix=options.rename_prefix,
         sequence=sequence,
         digits=options.rename_digits,
+        conflict_strategy=options.conflict_strategy,
     )
+    if options.conflict_strategy == "skip" and output_path.exists():
+        return ProcessingResult(
+            source_path=path,
+            success=False,
+            output_path=output_path,
+            error="Output exists; skipped by conflict strategy.",
+            skipped=True,
+        )
     save_kwargs = _save_kwargs(output_format, options.quality)
     image.save(output_path, format=output_format, **save_kwargs)
     return ProcessingResult(source_path=path, success=True, output_path=output_path)
