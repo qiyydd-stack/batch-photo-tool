@@ -154,6 +154,29 @@ def test_process_image_skips_existing_output_when_strategy_is_skip(tmp_path):
     assert existing.read_bytes() == b"keep-me"
 
 
+def test_process_image_adds_square_canvas_and_border(tmp_path):
+    source = tmp_path / "source.png"
+    Image.new("RGB", (100, 50), (20, 80, 140)).save(source)
+    options = ProcessingOptions(
+        output_dir=tmp_path / "out",
+        output_format="PNG",
+        preset_name="Neutral",
+        canvas_enabled=True,
+        canvas_aspect_ratio="1:1",
+        canvas_background="#ffffff",
+        border_width=10,
+    )
+
+    result = process_image(source, options, sequence=1)
+
+    assert result.success is True
+    assert result.output_path is not None
+    with Image.open(result.output_path) as saved:
+        assert saved.size == (120, 120)
+        assert saved.getpixel((0, 0)) == (255, 255, 255)
+        assert saved.getpixel((60, 60)) == (20, 80, 140)
+
+
 def test_render_processed_preview_returns_thumbnail_without_saving_output(tmp_path):
     source = tmp_path / "source.jpg"
     output_dir = tmp_path / "out"

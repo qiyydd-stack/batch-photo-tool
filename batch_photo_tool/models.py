@@ -60,6 +60,10 @@ class ProcessingOptions:
     rename_start: int = 1
     rename_digits: int = 3
     conflict_strategy: str = "rename"
+    canvas_enabled: bool = False
+    canvas_aspect_ratio: str = "原图"
+    canvas_background: str = "#ffffff"
+    border_width: int = 0
     watermark: WatermarkOptions = field(default_factory=WatermarkOptions)
 
 

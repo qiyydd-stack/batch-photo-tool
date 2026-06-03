@@ -78,6 +78,7 @@ def _process_image_in_memory(path: Path, options: ProcessingOptions) -> Image.Im
     if abs(options.distortion) > 0.001:
         image = _correct_distortion(image, options.distortion)
     image = _crop_and_resize(image, options.crop_width, options.crop_height, options.max_edge)
+    image = _apply_canvas(image, options)
     return apply_watermark(image, options.watermark).convert("RGB")
 
 
@@ -139,6 +140,51 @@ def _crop_and_resize(image: Image.Image, crop_width: int, crop_height: int, max_
     if max_edge > 0 and max(image.size) > max_edge:
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
     return image
+
+
+def _apply_canvas(image: Image.Image, options: ProcessingOptions) -> Image.Image:
+    border_width = max(0, int(options.border_width))
+    if not options.canvas_enabled and border_width == 0:
+        return image
+    background = _parse_hex_color(options.canvas_background)
+    inner_width, inner_height = image.size
+    target_width, target_height = _canvas_size_for_ratio(inner_width, inner_height, options.canvas_aspect_ratio)
+    canvas_width = target_width + border_width * 2
+    canvas_height = target_height + border_width * 2
+    canvas = Image.new("RGB", (canvas_width, canvas_height), background)
+    x = border_width + (target_width - inner_width) // 2
+    y = border_width + (target_height - inner_height) // 2
+    canvas.paste(image, (x, y))
+    return canvas
+
+
+def _canvas_size_for_ratio(width: int, height: int, ratio: str) -> tuple[int, int]:
+    ratios = {
+        "1:1": (1, 1),
+        "4:5": (4, 5),
+        "16:9": (16, 9),
+        "3:2": (3, 2),
+    }
+    if ratio not in ratios:
+        return width, height
+    ratio_w, ratio_h = ratios[ratio]
+    target_ratio = ratio_w / ratio_h
+    current_ratio = width / height
+    if current_ratio > target_ratio:
+        return width, int(round(width / target_ratio))
+    return int(round(height * target_ratio)), height
+
+
+def _parse_hex_color(value: str) -> tuple[int, int, int]:
+    text = (value or "#ffffff").strip()
+    if text.startswith("#"):
+        text = text[1:]
+    if len(text) != 6:
+        return (255, 255, 255)
+    try:
+        return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    except ValueError:
+        return (255, 255, 255)
 
 
 def _save_kwargs(output_format: str, quality: int) -> dict[str, object]:

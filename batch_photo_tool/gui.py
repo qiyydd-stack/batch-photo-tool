@@ -241,6 +241,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.addWidget(self._build_adjustment_group())
         layout.addWidget(self._build_output_group())
+        layout.addWidget(self._build_canvas_group())
         layout.addWidget(self._build_watermark_group())
         layout.addStretch(1)
         return panel
@@ -317,6 +318,20 @@ class MainWindow(QMainWindow):
         self.quality_spin.setValue(template["quality"])
         self.max_edge_spin.setValue(template["max_edge"])
         self.prefix_edit.setText(template["prefix"])
+
+    def _build_canvas_group(self) -> QGroupBox:
+        group = QGroupBox("画布与边框")
+        form = QFormLayout(group)
+        self.canvas_enabled_check = QCheckBox("启用画布")
+        self.canvas_ratio_combo = QComboBox()
+        self.canvas_ratio_combo.addItems(["原图", "1:1", "4:5", "16:9", "3:2"])
+        self.canvas_background_edit = QLineEdit("#ffffff")
+        self.border_width_spin = _int_spin(0, 2000, 0)
+        form.addRow("", self.canvas_enabled_check)
+        form.addRow("目标比例", self.canvas_ratio_combo)
+        form.addRow("背景颜色", self.canvas_background_edit)
+        form.addRow("边框宽度", self.border_width_spin)
+        return group
 
     def _build_watermark_group(self) -> QGroupBox:
         group = QGroupBox("水印")
@@ -702,6 +717,7 @@ class MainWindow(QMainWindow):
                 f"输出格式：{options.output_format}",
                 f"质量/压缩：{options.quality}",
                 f"重名处理：{_conflict_strategy_label(options.conflict_strategy)}",
+                f"画布：{self._canvas_summary(options)}",
                 f"调色预设：{options.preset_name}",
                 f"重命名：{options.rename_prefix}_{options.rename_start:0{options.rename_digits}d} 起",
                 f"水印：{self._watermark_summary(options.watermark)}",
@@ -719,6 +735,11 @@ class MainWindow(QMainWindow):
         if watermark.image_path:
             parts.append(f"图片：{watermark.image_path.name}")
         return "，".join(parts) if parts else "已启用"
+
+    def _canvas_summary(self, options: ProcessingOptions) -> str:
+        if not options.canvas_enabled and options.border_width == 0:
+            return "关闭"
+        return f"{options.canvas_aspect_ratio}，背景 {options.canvas_background}，边框 {options.border_width}px"
 
     @Slot(int, int, bool, str, str, str)
     def _on_worker_finished(
@@ -869,6 +890,10 @@ class MainWindow(QMainWindow):
             rename_start=self.start_spin.value(),
             rename_digits=self.digits_spin.value(),
             conflict_strategy=CONFLICT_STRATEGIES.get(self.conflict_strategy_combo.currentText(), "rename"),
+            canvas_enabled=self.canvas_enabled_check.isChecked(),
+            canvas_aspect_ratio=self.canvas_ratio_combo.currentText(),
+            canvas_background=self.canvas_background_edit.text().strip() or "#ffffff",
+            border_width=self.border_width_spin.value(),
             watermark=WatermarkOptions(
                 enabled=self.watermark_check.isChecked(),
                 text=self.watermark_text.text(),
@@ -913,6 +938,10 @@ class MainWindow(QMainWindow):
         self.start_spin.setValue(options.rename_start)
         self.digits_spin.setValue(options.rename_digits)
         _set_combo_text(self.conflict_strategy_combo, _conflict_strategy_label(options.conflict_strategy))
+        self.canvas_enabled_check.setChecked(options.canvas_enabled)
+        _set_combo_text(self.canvas_ratio_combo, options.canvas_aspect_ratio)
+        self.canvas_background_edit.setText(options.canvas_background)
+        self.border_width_spin.setValue(options.border_width)
         self.watermark_check.setChecked(options.watermark.enabled)
         self.watermark_text.setText(options.watermark.text)
         self.watermark_image.setText(str(options.watermark.image_path) if options.watermark.image_path else "")

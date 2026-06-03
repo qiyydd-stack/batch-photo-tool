@@ -93,6 +93,23 @@ def test_collect_options_includes_conflict_strategy(tmp_path):
     assert options.conflict_strategy == "skip"
 
 
+def test_collect_options_includes_canvas_settings(tmp_path):
+    get_app()
+    window = MainWindow()
+    window.output_edit.setText(str(tmp_path / "out"))
+    window.canvas_enabled_check.setChecked(True)
+    window.canvas_ratio_combo.setCurrentText("4:5")
+    window.canvas_background_edit.setText("#eeeeee")
+    window.border_width_spin.setValue(24)
+
+    options = window._collect_options()
+
+    assert options.canvas_enabled is True
+    assert options.canvas_aspect_ratio == "4:5"
+    assert options.canvas_background == "#eeeeee"
+    assert options.border_width == 24
+
+
 def test_finished_summary_opens_report_when_batch_has_failures(tmp_path, monkeypatch):
     get_app()
     window = MainWindow()
