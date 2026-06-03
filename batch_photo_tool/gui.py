@@ -259,6 +259,8 @@ class MainWindow(QMainWindow):
         self.sharpness_spin = _double_spin(0.0, 3.0, 0.05, 1.0)
         self.auto_wb_check = QCheckBox("启用自动白平衡")
         self.distortion_spin = _double_spin(-1.0, 1.0, 0.05, 0.0)
+        self.crop_ratio_combo = QComboBox()
+        self.crop_ratio_combo.addItems(["不裁剪", "1:1", "4:5", "16:9", "3:2"])
         self.crop_w_spin = _int_spin(0, 12000, 0)
         self.crop_h_spin = _int_spin(0, 12000, 0)
         self.max_edge_spin = _int_spin(0, 12000, 0)
@@ -271,6 +273,7 @@ class MainWindow(QMainWindow):
         form.addRow("锐化", self.sharpness_spin)
         form.addRow("", self.auto_wb_check)
         form.addRow("畸变矫正", self.distortion_spin)
+        form.addRow("裁剪比例", self.crop_ratio_combo)
         form.addRow("裁剪宽度", self.crop_w_spin)
         form.addRow("裁剪高度", self.crop_h_spin)
         form.addRow("最大边缩放", self.max_edge_spin)
@@ -717,6 +720,7 @@ class MainWindow(QMainWindow):
                 f"输出格式：{options.output_format}",
                 f"质量/压缩：{options.quality}",
                 f"重名处理：{_conflict_strategy_label(options.conflict_strategy)}",
+                f"裁剪比例：{options.crop_aspect_ratio}",
                 f"画布：{self._canvas_summary(options)}",
                 f"调色预设：{options.preset_name}",
                 f"重命名：{options.rename_prefix}_{options.rename_start:0{options.rename_digits}d} 起",
@@ -883,6 +887,7 @@ class MainWindow(QMainWindow):
             sharpness=self.sharpness_spin.value(),
             auto_white_balance=self.auto_wb_check.isChecked(),
             distortion=self.distortion_spin.value(),
+            crop_aspect_ratio=self.crop_ratio_combo.currentText(),
             crop_width=crop_w,
             crop_height=crop_h,
             max_edge=self.max_edge_spin.value(),
@@ -931,6 +936,7 @@ class MainWindow(QMainWindow):
         self.sharpness_spin.setValue(options.sharpness)
         self.auto_wb_check.setChecked(options.auto_white_balance)
         self.distortion_spin.setValue(options.distortion)
+        _set_combo_text(self.crop_ratio_combo, options.crop_aspect_ratio)
         self.crop_w_spin.setValue(options.crop_width)
         self.crop_h_spin.setValue(options.crop_height)
         self.max_edge_spin.setValue(options.max_edge)

@@ -110,6 +110,17 @@ def test_collect_options_includes_canvas_settings(tmp_path):
     assert options.border_width == 24
 
 
+def test_collect_options_includes_crop_aspect_ratio(tmp_path):
+    get_app()
+    window = MainWindow()
+    window.output_edit.setText(str(tmp_path / "out"))
+    window.crop_ratio_combo.setCurrentText("4:5")
+
+    options = window._collect_options()
+
+    assert options.crop_aspect_ratio == "4:5"
+
+
 def test_finished_summary_opens_report_when_batch_has_failures(tmp_path, monkeypatch):
     get_app()
     window = MainWindow()

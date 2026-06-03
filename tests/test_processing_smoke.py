@@ -177,6 +177,24 @@ def test_process_image_adds_square_canvas_and_border(tmp_path):
         assert saved.getpixel((60, 60)) == (20, 80, 140)
 
 
+def test_process_image_crops_to_aspect_ratio(tmp_path):
+    source = tmp_path / "source.png"
+    Image.new("RGB", (200, 100), (50, 90, 130)).save(source)
+    options = ProcessingOptions(
+        output_dir=tmp_path / "out",
+        output_format="PNG",
+        preset_name="Neutral",
+        crop_aspect_ratio="1:1",
+    )
+
+    result = process_image(source, options, sequence=1)
+
+    assert result.success is True
+    assert result.output_path is not None
+    with Image.open(result.output_path) as saved:
+        assert saved.size == (100, 100)
+
+
 def test_render_processed_preview_returns_thumbnail_without_saving_output(tmp_path):
     source = tmp_path / "source.jpg"
     output_dir = tmp_path / "out"

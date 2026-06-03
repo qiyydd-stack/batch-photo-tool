@@ -77,7 +77,13 @@ def _process_image_in_memory(path: Path, options: ProcessingOptions) -> Image.Im
     image = _apply_color_pipeline(image, options)
     if abs(options.distortion) > 0.001:
         image = _correct_distortion(image, options.distortion)
-    image = _crop_and_resize(image, options.crop_width, options.crop_height, options.max_edge)
+    image = _crop_and_resize(
+        image,
+        options.crop_aspect_ratio,
+        options.crop_width,
+        options.crop_height,
+        options.max_edge,
+    )
     image = _apply_canvas(image, options)
     return apply_watermark(image, options.watermark).convert("RGB")
 
@@ -134,12 +140,43 @@ def _correct_distortion(image: Image.Image, strength: float) -> Image.Image:
     return Image.fromarray(cv2.cvtColor(corrected, cv2.COLOR_BGR2RGB))
 
 
-def _crop_and_resize(image: Image.Image, crop_width: int, crop_height: int, max_edge: int) -> Image.Image:
+def _crop_and_resize(
+    image: Image.Image,
+    crop_aspect_ratio: str,
+    crop_width: int,
+    crop_height: int,
+    max_edge: int,
+) -> Image.Image:
+    image = _crop_to_aspect_ratio(image, crop_aspect_ratio)
     if crop_width > 0 and crop_height > 0:
         image = ImageOps.fit(image, (crop_width, crop_height), Image.Resampling.LANCZOS, centering=(0.5, 0.5))
     if max_edge > 0 and max(image.size) > max_edge:
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
     return image
+
+
+def _crop_to_aspect_ratio(image: Image.Image, ratio: str) -> Image.Image:
+    ratios = {
+        "1:1": (1, 1),
+        "4:5": (4, 5),
+        "16:9": (16, 9),
+        "3:2": (3, 2),
+    }
+    if ratio not in ratios:
+        return image
+    ratio_w, ratio_h = ratios[ratio]
+    target_ratio = ratio_w / ratio_h
+    width, height = image.size
+    current_ratio = width / height
+    if abs(current_ratio - target_ratio) < 0.001:
+        return image
+    if current_ratio > target_ratio:
+        new_width = int(round(height * target_ratio))
+        left = (width - new_width) // 2
+        return image.crop((left, 0, left + new_width, height))
+    new_height = int(round(width / target_ratio))
+    top = (height - new_height) // 2
+    return image.crop((0, top, width, top + new_height))
 
 
 def _apply_canvas(image: Image.Image, options: ProcessingOptions) -> Image.Image:

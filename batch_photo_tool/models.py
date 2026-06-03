@@ -53,6 +53,7 @@ class ProcessingOptions:
     sharpness: float = 1.0
     auto_white_balance: bool = False
     distortion: float = 0.0
+    crop_aspect_ratio: str = "不裁剪"
     crop_width: int = 0
     crop_height: int = 0
     max_edge: int = 0
