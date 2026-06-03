@@ -43,3 +43,17 @@ def write_batch_report(path: Path, rows: list[BatchReportRow]) -> None:
                     f"{row.duration_seconds:.3f}",
                 ]
             )
+
+
+def read_failed_source_paths(path: Path) -> list[Path]:
+    """Read failed source image paths from a generated batch CSV report."""
+
+    failed_paths: list[Path] = []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            status = (row.get("status") or "").strip().lower()
+            source_path = (row.get("source_path") or "").strip()
+            if source_path and status in {"failed", "失败"}:
+                failed_paths.append(Path(source_path))
+    return failed_paths

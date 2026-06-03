@@ -41,7 +41,7 @@ from .image_processor import process_image, render_processed_preview
 from .models import ProcessingOptions, WatermarkOptions
 from .presets import list_presets
 from .preview import load_preview
-from .reporting import BatchReportRow, build_report_path, write_batch_report
+from .reporting import BatchReportRow, build_report_path, read_failed_source_paths, write_batch_report
 from .settings import AppSettings, adjustment_preset_from_options, load_settings, save_settings
 
 
@@ -417,14 +417,17 @@ class MainWindow(QMainWindow):
         self.open_output_folder_button = QPushButton("打开输出文件夹")
         self.open_latest_output_button = QPushButton("打开最近输出文件")
         self.open_report_button = QPushButton("打开最近报告")
+        self.retry_failed_button = QPushButton("重新加入失败项")
         self.stop_button.setEnabled(False)
         self.open_latest_output_button.setEnabled(False)
         self.open_report_button.setEnabled(False)
+        self.retry_failed_button.setEnabled(False)
         self.start_button.clicked.connect(self.start_processing)
         self.stop_button.clicked.connect(self.request_stop)
         self.open_output_folder_button.clicked.connect(self.open_output_folder)
         self.open_latest_output_button.clicked.connect(self.open_latest_output_file)
         self.open_report_button.clicked.connect(self.open_latest_report)
+        self.retry_failed_button.clicked.connect(self.retry_failed_from_latest_report)
         self.processing_actions_panel = QWidget()
         processing_layout = QHBoxLayout(self.processing_actions_panel)
         processing_layout.setContentsMargins(0, 0, 0, 0)
@@ -438,6 +441,7 @@ class MainWindow(QMainWindow):
         output_layout.addWidget(self.open_output_folder_button)
         output_layout.addWidget(self.open_latest_output_button)
         output_layout.addWidget(self.open_report_button)
+        output_layout.addWidget(self.retry_failed_button)
         layout.addWidget(self.progress, 1)
         layout.addWidget(self.status_label)
         layout.addWidget(self.processing_actions_panel)
@@ -712,6 +716,7 @@ class MainWindow(QMainWindow):
         self.latest_report_path = Path(report_path) if report_path else None
         self.latest_output_path = Path(latest_output_path) if latest_output_path else None
         self.open_report_button.setEnabled(bool(self.latest_report_path and self.latest_report_path.exists()))
+        self.retry_failed_button.setEnabled(bool(self.latest_report_path and self.latest_report_path.exists()))
         self.open_latest_output_button.setEnabled(bool(self.latest_output_path and self.latest_output_path.exists()))
         status_prefix = "已停止" if stopped else "处理完成"
         self.status_label.setText(f"{status_prefix}，输出目录：{Path(output_dir)}")
@@ -782,6 +787,32 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "没有报告", "还没有可打开的批处理报告。")
             return
         os.startfile(self.latest_report_path)
+
+    def retry_failed_from_latest_report(self) -> None:
+        if not self.latest_report_path or not self.latest_report_path.exists():
+            QMessageBox.warning(self, "没有报告", "还没有可读取的批处理报告。")
+            return
+        try:
+            failed_paths = read_failed_source_paths(self.latest_report_path)
+        except Exception as exc:
+            QMessageBox.warning(self, "读取报告失败", str(exc))
+            return
+        if not failed_paths:
+            QMessageBox.information(self, "没有失败项", "最近报告中没有失败项。")
+            return
+        existing_paths = [path.resolve() for path in failed_paths if path.exists()]
+        missing_count = len(failed_paths) - len(existing_paths)
+        if not existing_paths:
+            QMessageBox.warning(self, "原图不存在", "报告中的失败原图都已不存在，无法重新加入。")
+            return
+        before_count = len(self.input_files)
+        self._set_file_queue(merge_unique_images(self.input_files, existing_paths))
+        added_count = len(self.input_files) - before_count
+        self._append_log(f"已从最近报告重新加入 {added_count} 个失败项。")
+        message = f"已重新加入 {added_count} 个失败项。"
+        if missing_count:
+            message += f"\n有 {missing_count} 个失败项的原图已不存在，已跳过。"
+        QMessageBox.information(self, "已加入失败项", message)
 
     def _collect_options(self, allow_missing_output: bool = False, validate_watermark: bool = True) -> ProcessingOptions:
         output_text = self.output_edit.text().strip()

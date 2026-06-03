@@ -23,7 +23,7 @@ def test_footer_groups_processing_and_output_shortcuts():
     window = MainWindow()
 
     assert window.processing_actions_panel.layout().count() == 2
-    assert window.output_shortcuts_panel.layout().count() == 3
+    assert window.output_shortcuts_panel.layout().count() == 4
 
 
 def test_status_text_reports_progress_and_output_directory(tmp_path, monkeypatch):
