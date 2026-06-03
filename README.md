@@ -142,6 +142,35 @@ build_exe.bat
 packaged_dist\BatchPhotoTool\BatchPhotoTool.exe
 ```
 
+## 生成发布包
+
+先完成 exe 打包，然后双击：
+
+```text
+make_release.bat
+```
+
+或在 PowerShell 中运行：
+
+```powershell
+.\.venv\Scripts\python.exe make_release.py
+```
+
+生成目录示例：
+
+```text
+release\BatchPhotoTool-YYYYMMDD
+```
+
+发布目录会包含：
+
+- `BatchPhotoTool\BatchPhotoTool.exe`
+- `BatchPhotoTool\_internal`
+- `README.md`
+- `使用说明.txt`
+- `示例输入`
+- `示例输出`
+
 ## 常见问题
 
 **双击 exe 没反应**
