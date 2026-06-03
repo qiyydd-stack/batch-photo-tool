@@ -63,6 +63,25 @@ def test_start_processing_stops_when_confirmation_is_cancelled(tmp_path, monkeyp
     assert window.progress.value() == 0
 
 
+def test_output_template_applies_common_export_settings():
+    get_app()
+    window = MainWindow()
+
+    window.output_template_combo.setCurrentText("WebP 轻量图")
+
+    assert window.format_combo.currentText() == "WEBP"
+    assert window.quality_spin.value() == 78
+    assert window.max_edge_spin.value() == 1920
+    assert window.prefix_edit.text() == "web"
+
+    window.output_template_combo.setCurrentText("社交平台压缩")
+
+    assert window.format_combo.currentText() == "JPEG"
+    assert window.quality_spin.value() == 82
+    assert window.max_edge_spin.value() == 2048
+    assert window.prefix_edit.text() == "share"
+
+
 def test_finished_summary_opens_report_when_batch_has_failures(tmp_path, monkeypatch):
     get_app()
     window = MainWindow()

@@ -45,6 +45,15 @@ from .reporting import BatchReportRow, build_report_path, write_batch_report
 from .settings import AppSettings, adjustment_preset_from_options, load_settings, save_settings
 
 
+OUTPUT_TEMPLATES = {
+    "手动设置": None,
+    "高质量 JPEG": {"format": "JPEG", "quality": 92, "max_edge": 0, "prefix": "photo"},
+    "社交平台压缩": {"format": "JPEG", "quality": 82, "max_edge": 2048, "prefix": "share"},
+    "WebP 轻量图": {"format": "WEBP", "quality": 78, "max_edge": 1920, "prefix": "web"},
+    "PNG 保真": {"format": "PNG", "quality": 100, "max_edge": 0, "prefix": "png"},
+}
+
+
 class BatchWorker(QObject):
     """Run batch processing away from the GUI thread."""
 
@@ -263,18 +272,31 @@ class MainWindow(QMainWindow):
     def _build_output_group(self) -> QGroupBox:
         group = QGroupBox("输出")
         form = QFormLayout(group)
+        self.output_template_combo = QComboBox()
+        self.output_template_combo.addItems(list(OUTPUT_TEMPLATES))
         self.format_combo = QComboBox()
         self.format_combo.addItems(["JPEG", "PNG", "WEBP"])
         self.quality_spin = _int_spin(1, 100, 88)
         self.prefix_edit = QLineEdit("photo")
         self.start_spin = _int_spin(0, 999999, 1)
         self.digits_spin = _int_spin(1, 8, 3)
+        form.addRow("输出模板", self.output_template_combo)
         form.addRow("格式", self.format_combo)
         form.addRow("质量/压缩", self.quality_spin)
         form.addRow("文件前缀", self.prefix_edit)
         form.addRow("起始序号", self.start_spin)
         form.addRow("序号位数", self.digits_spin)
+        self.output_template_combo.currentTextChanged.connect(self._on_output_template_changed)
         return group
+
+    def _on_output_template_changed(self, name: str) -> None:
+        template = OUTPUT_TEMPLATES.get(name)
+        if template is None:
+            return
+        _set_combo_text(self.format_combo, template["format"])
+        self.quality_spin.setValue(template["quality"])
+        self.max_edge_spin.setValue(template["max_edge"])
+        self.prefix_edit.setText(template["prefix"])
 
     def _build_watermark_group(self) -> QGroupBox:
         group = QGroupBox("水印")
